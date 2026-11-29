@@ -318,14 +318,14 @@ fun TelegramAuthScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textAlign = TextAlign.Center
                                 )
-                                if (qrBitmap != null) {
+                                qrBitmap?.let { bmp ->
                                     Surface(
                                         shape = RoundedCornerShape(20.dp),
                                         color = Color.White,
                                         modifier = Modifier.size(220.dp)
                                     ) {
                                         Image(
-                                            bitmap = qrBitmap.asImageBitmap(),
+                                            bitmap = bmp.asImageBitmap(),
                                             contentDescription = "Telegram QR",
                                             modifier = Modifier.fillMaxSize().padding(14.dp)
                                         )

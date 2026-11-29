@@ -370,7 +370,7 @@ fun Modifier.bubblePressEffect(
         targetValue = if (pressed) pressedScale else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMediumHigh
+            stiffness = Spring.StiffnessMedium
         ),
         label = "m3_press_scale"
     )
