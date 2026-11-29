@@ -1,17 +1,20 @@
 package com.tgaudiobooks.app.ui.screens
 
-import androidx.compose.animation.AnimatedContent
 import com.tgaudiobooks.app.ui.components.BubbleMotion
+import com.tgaudiobooks.app.ui.components.PillContainerTransformOverlay
+import com.tgaudiobooks.app.ui.theme.LocalStrings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -143,47 +146,18 @@ fun CategoriesScreen(
                 ?: durationCategories.firstOrNull { it.id == id }
         }
     }
+    val strings = LocalStrings.current
     var lastOpenedCategory by remember { mutableStateOf<DiscoveredCategory?>(null) }
+    var openedCategoryBounds by remember { mutableStateOf<Rect?>(null) }
     LaunchedEffect(openedCategory) {
         if (openedCategory != null) {
             lastOpenedCategory = openedCategory
         }
     }
+    val visibleCategory = openedCategory ?: lastOpenedCategory
 
-    AnimatedContent(
-        targetState = openedCategoryId != null,
-        transitionSpec = { BubbleMotion.sharedAxisX(forward = targetState) },
-        label = "categories_nav"
-    ) { isDetailOpen ->
-        val visibleCategory = openedCategory ?: lastOpenedCategory
-        if (isDetailOpen && visibleCategory != null) {
-            CategoryDetailView(
-                category = visibleCategory,
-                currentTrack = currentTrack,
-                isPlaying = isPlaying,
-                favoriteIds = favoriteIds,
-                completedIds = completedIds,
-                offlineIds = offlineIds,
-                downloadingProgress = downloadingProgress,
-                onPlayTrack = onPlayTrack,
-                onPlayShuffled = onPlayShuffled,
-                onToggleFavorite = onToggleFavorite,
-                onAddToPlaylist = onAddToPlaylist,
-                onRequestCover = onRequestCover
-            )
-        } else if (isDetailOpen) {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                if (isLoadingSources || scopedTracks.isNotEmpty()) {
-                    CircularProgressIndicator()
-                } else {
-                    Text(
-                        text = "Категория больше не содержит треков",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        } else {
+    Box(modifier = Modifier.fillMaxSize()) {
+        run {
             val normalizedQuery = remember(searchQuery) { searchQuery.trim().lowercase() }
             val otherCategory = remember(activeCategories) {
                 activeCategories.firstOrNull { it.sourceKind == CategorySourceKind.OTHER }
@@ -242,7 +216,7 @@ fun CategoriesScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Категории",
+                                text = strings.categoriesHeader,
                                 style = MaterialTheme.typography.headlineLarge,
                                 fontWeight = FontWeight.Bold
                             )
@@ -478,7 +452,10 @@ fun CategoriesScreen(
                                         filteredDuration.forEach { durCat ->
                                             CategoryMenuRow(
                                                 category = durCat,
-                                                onOpen = { onOpenCategory(durCat) },
+                                                onOpen = { bounds ->
+                                                    openedCategoryBounds = bounds
+                                                    onOpenCategory(durCat)
+                                                },
                                                 onQuickPlay = {
                                                     if (durCat.tracks.isNotEmpty()) {
                                                         onPlayTrack(durCat.tracks.first(), durCat.tracks)
@@ -497,7 +474,10 @@ fun CategoriesScreen(
                         item(key = otherCategory.id) {
                             CategoryMenuRow(
                                 category = otherCategory,
-                                onOpen = { onOpenCategory(otherCategory) },
+                                onOpen = { bounds ->
+                                    openedCategoryBounds = bounds
+                                    onOpenCategory(otherCategory)
+                                },
                                 onQuickPlay = {
                                     if (otherCategory.tracks.isNotEmpty()) {
                                         onPlayTrack(otherCategory.tracks.first(), otherCategory.tracks)
@@ -522,7 +502,10 @@ fun CategoriesScreen(
                         items(filteredTopics, key = { it.id }) { cat ->
                             CategoryMenuRow(
                                 category = cat,
-                                onOpen = { onOpenCategory(cat) },
+                                onOpen = { bounds ->
+                                    openedCategoryBounds = bounds
+                                    onOpenCategory(cat)
+                                },
                                 onQuickPlay = {
                                     if (cat.tracks.isNotEmpty()) {
                                         onPlayTrack(cat.tracks.first(), cat.tracks)
@@ -561,13 +544,57 @@ fun CategoriesScreen(
                 }
             }
         }
+
+        PillContainerTransformOverlay(
+            visible = openedCategoryId != null,
+            sourceBoundsInRoot = openedCategoryBounds,
+            sourceCornerRadius = 20.dp,
+            sourceColor = MaterialTheme.colorScheme.surfaceContainer,
+            targetColor = MaterialTheme.colorScheme.background,
+            onCollapse = { onOpenCategory(null) }
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+            ) {
+                if (visibleCategory != null) {
+                    CategoryDetailView(
+                        category = visibleCategory,
+                        currentTrack = currentTrack,
+                        isPlaying = isPlaying,
+                        favoriteIds = favoriteIds,
+                        completedIds = completedIds,
+                        offlineIds = offlineIds,
+                        downloadingProgress = downloadingProgress,
+                        onPlayTrack = onPlayTrack,
+                        onPlayShuffled = onPlayShuffled,
+                        onToggleFavorite = onToggleFavorite,
+                        onAddToPlaylist = onAddToPlaylist,
+                        onRequestCover = onRequestCover
+                    )
+                } else {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                        if (isLoadingSources || scopedTracks.isNotEmpty()) {
+                            CircularProgressIndicator()
+                        } else {
+                            Text(
+                                text = "Категория больше не содержит треков",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
 @Composable
 private fun CategoryMenuRow(
     category: DiscoveredCategory,
-    onOpen: () -> Unit,
+    onOpen: (Rect?) -> Unit,
     onQuickPlay: () -> Unit,
     onRequestCover: (AudioTrack) -> Unit = {}
 ) {
@@ -593,14 +620,16 @@ private fun CategoryMenuRow(
         }
     }
 
+    var rowBounds by remember { mutableStateOf<Rect?>(null) }
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.24f)),
         modifier = Modifier
             .fillMaxWidth()
+            .onGloballyPositioned { rowBounds = it.boundsInRoot() }
             .clip(RoundedCornerShape(20.dp))
-            .clickable(onClick = onOpen)
+            .clickable { onOpen(rowBounds) }
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,

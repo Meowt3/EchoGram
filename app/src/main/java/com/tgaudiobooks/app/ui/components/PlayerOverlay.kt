@@ -951,7 +951,7 @@ fun FullScreenPlayerModal(
                                     } else {
                                         sheetOffsetY.animateTo(
                                             0f,
-                                            spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
+                                            tween(durationMillis = 240, easing = BubbleMotion.EmphasizedEasing)
                                         )
                                     }
                                 }
@@ -966,7 +966,7 @@ fun FullScreenPlayerModal(
                                 scope.launch {
                                     sheetOffsetY.animateTo(
                                         0f,
-                                        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
+                                        tween(durationMillis = 240, easing = BubbleMotion.EmphasizedEasing)
                                     )
                                 }
                             }
@@ -1392,7 +1392,7 @@ fun FullScreenPlayerModal(
                                     }
                                     val favScale by animateFloatAsState(
                                         targetValue = if (isFavorite) 1.15f else 1.0f,
-                                        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
+                                        animationSpec = tween(durationMillis = 180, easing = BubbleMotion.EmphasizedEasing),
                                         label = "fav_pop"
                                     )
                                     IconButton(onClick = onToggleFavorite) {
@@ -1549,10 +1549,11 @@ fun FullScreenPlayerModal(
                                 .fillMaxSize()
                                 .padding(top = 6.dp)
                         ) {
+                            val strings = com.tgaudiobooks.app.ui.theme.LocalStrings.current
                             SlidingBubbleTabBar(
                                 items = listOf(
-                                    BubbleNavItem("Очередь (${queue.size})", Icons.AutoMirrored.Filled.QueueMusic),
-                                    BubbleNavItem("Треклист (${tracklist.size})", Icons.AutoMirrored.Filled.FormatListBulleted)
+                                    BubbleNavItem("${strings.queueLabel} (${queue.size})", Icons.AutoMirrored.Filled.QueueMusic),
+                                    BubbleNavItem("${strings.tracklistLabel} (${tracklist.size})", Icons.AutoMirrored.Filled.FormatListBulleted)
                                 ),
                                 selectedIndex = queueTab,
                                 onSelect = { queueTab = it },
@@ -1564,7 +1565,7 @@ fun FullScreenPlayerModal(
 
                             AnimatedContent(
                                 targetState = queueTab,
-                                transitionSpec = { BubbleMotion.sharedAxisX(forward = targetState > initialState) },
+                                transitionSpec = { BubbleMotion.fadeThrough() },
                                 modifier = Modifier.weight(1f),
                                 label = "queue_tracklist_switch"
                             ) { activeQueueTab ->

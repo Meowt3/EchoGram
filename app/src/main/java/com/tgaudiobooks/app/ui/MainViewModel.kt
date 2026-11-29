@@ -13,6 +13,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
+import com.tgaudiobooks.app.data.model.AppLanguage
 import com.tgaudiobooks.app.data.model.AudioBookmark
 import com.tgaudiobooks.app.data.model.AudioChapter
 import com.tgaudiobooks.app.data.model.AudioStreamFormatInfo
@@ -153,6 +154,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _appIcon = MutableStateFlow(AppIconManager.getSelectedIcon(application))
     val appIcon: StateFlow<AppIconPreset> = _appIcon.asStateFlow()
+
+    private val _appLanguage = MutableStateFlow(
+        AppLanguage.fromCode(prefs.getString("app_language", AppLanguage.SYSTEM.code))
+    )
+    val appLanguage: StateFlow<AppLanguage> = _appLanguage.asStateFlow()
+
+    private val _hasChosenLanguage = MutableStateFlow(prefs.getBoolean("language_prompt_shown", false))
+    val hasChosenLanguage: StateFlow<Boolean> = _hasChosenLanguage.asStateFlow()
 
     private val _isShuffle = MutableStateFlow(false)
     val isShuffle: StateFlow<Boolean> = _isShuffle.asStateFlow()
@@ -1659,6 +1668,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _progressBarStyle.value = style
         prefs.edit().putString("progress_bar_style", style.wireValue).apply()
         scheduleAutoCloudPush()
+    }
+
+    fun setAppLanguage(language: AppLanguage) {
+        _appLanguage.value = language
+        _hasChosenLanguage.value = true
+        prefs.edit()
+            .putString("app_language", language.code)
+            .putBoolean("language_prompt_shown", true)
+            .apply()
+    }
+
+    fun markLanguagePromptShown() {
+        _hasChosenLanguage.value = true
+        prefs.edit().putBoolean("language_prompt_shown", true).apply()
     }
 
     fun toggleShuffle() {

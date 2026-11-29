@@ -96,10 +96,10 @@ object BubbleMotion {
     val EmphasizedAccelerate = CubicBezierEasing(0.3f, 0.0f, 0.8f, 0.15f)
     val SmoothStandard = CubicBezierEasing(0.2f, 0.0f, 0.0f, 1.0f)
 
-    /** Smooth critically-damped spring for Material 3 pills, icons, and shape morphs. */
-    fun <T> bouncySpring() = spring<T>(
-        dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = Spring.StiffnessMedium
+    /** Smooth Material 3 emphasized tween for pills, icons, and shape morphs (zero spring bounce). */
+    fun <T> bouncySpring() = tween<T>(
+        durationMillis = 220,
+        easing = EmphasizedEasing
     )
 
     /** Material 3 Shared-Axis X transition for hierarchical screens and directional tabs. */
@@ -206,10 +206,7 @@ class PillExpandController internal constructor(
             scope.launch {
                 animatable.animateTo(
                     targetValue = 1f,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMedium
-                    )
+                    animationSpec = tween(durationMillis = 240, easing = BubbleMotion.EmphasizedEasing)
                 )
             }
         }
@@ -368,10 +365,7 @@ fun Modifier.bubblePressEffect(
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed) pressedScale else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
+        animationSpec = tween(durationMillis = 160, easing = BubbleMotion.EmphasizedEasing),
         label = "m3_press_scale"
     )
     graphicsLayer {
@@ -494,7 +488,7 @@ fun FloatingBubbleNavBar(
 }
 
 /**
- * Silky Material 3 sliding pill tab bar with dual-stiffness leading/trailing edge glide
+ * Silky Material 3 sliding pill tab bar with smooth emphasized edge glide
  * drawn directly on Canvas — never stretches rounded corners and never bounces.
  */
 @Composable
@@ -520,17 +514,17 @@ fun SlidingBubbleTabBar(
 
     val leftPos by animateFloatAsState(
         targetValue = selectedIndex.toFloat(),
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = if (movingRight) 320f else 540f
+        animationSpec = tween(
+            durationMillis = if (movingRight) 260 else 190,
+            easing = BubbleMotion.EmphasizedEasing
         ),
         label = "sliding_pill_left"
     )
     val rightPos by animateFloatAsState(
         targetValue = (selectedIndex + 1).toFloat(),
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = if (movingRight) 540f else 320f
+        animationSpec = tween(
+            durationMillis = if (movingRight) 190 else 260,
+            easing = BubbleMotion.EmphasizedEasing
         ),
         label = "sliding_pill_right"
     )

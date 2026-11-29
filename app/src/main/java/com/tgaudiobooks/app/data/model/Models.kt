@@ -77,6 +77,28 @@ enum class DacOutputMode(
     }
 }
 
+enum class AppLanguage(
+    val code: String,
+    val nativeName: String,
+    val flag: String
+) {
+    SYSTEM("system", "System (Auto)", "🌐"),
+    RU("ru", "Русский", "🇷🇺"),
+    EN("en", "English", "🇺🇸"),
+    UK("uk", "Українська", "🇺🇦"),
+    KK("kk", "Қазақша", "🇰🇿"),
+    DE("de", "Deutsch", "🇩🇪"),
+    ES("es", "Español", "🇪🇸"),
+    FR("fr", "Français", "🇫🇷"),
+    ZH("zh", "中文", "🇨🇳"),
+    TR("tr", "Türkçe", "🇹🇷");
+
+    companion object {
+        fun fromCode(code: String?): AppLanguage =
+            entries.firstOrNull { it.code == code } ?: SYSTEM
+    }
+}
+
 data class DacDeviceInfo(
     val id: Int,
     val name: String,

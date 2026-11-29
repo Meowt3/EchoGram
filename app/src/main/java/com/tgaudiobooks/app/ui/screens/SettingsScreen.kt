@@ -117,6 +117,11 @@ import com.tgaudiobooks.app.ui.components.AnimatedProgressBarCanvas
 import com.tgaudiobooks.app.ui.components.BubbleMotion
 import com.tgaudiobooks.app.ui.components.BubbleNavItem
 import com.tgaudiobooks.app.ui.components.SlidingBubbleTabBar
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import com.tgaudiobooks.app.data.model.AppLanguage
+import com.tgaudiobooks.app.ui.theme.LocalStrings
 import com.tgaudiobooks.app.ui.theme.AppIconPreset
 import com.tgaudiobooks.app.ui.theme.EchoGramBrandIcon
 import java.text.SimpleDateFormat
@@ -159,6 +164,8 @@ fun SettingsScreen(
     onImportBackupJson: (String) -> Unit,
     themeMode: ThemeMode,
     onThemeModeChange: (ThemeMode) -> Unit,
+    appLanguage: AppLanguage = AppLanguage.SYSTEM,
+    onAppLanguageChange: (AppLanguage) -> Unit = {},
     progressBarStyle: ProgressBarStyle,
     onProgressBarStyleChange: (ProgressBarStyle) -> Unit,
     appIcon: AppIconPreset,
@@ -278,6 +285,9 @@ fun SettingsScreen(
     val selectedCount = remember(channels) { channels.count { it.isSelected } }
     val proxyEnabled = remember(proxies) { proxies.any { it.isEnabled } }
 
+    val strings = LocalStrings.current
+    var showLanguageDialog by rememberSaveable { mutableStateOf(false) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -292,16 +302,25 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Column {
-                Text("Настройки", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text(strings.settingsTitle, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 Text(
-                    text = "Вид · Звук и ЦАП · Аккаунт · Источники · Сеть и кеш",
+                    text = strings.settingsSubtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
-            val settingsNavItems = remember {
-                SettingsTab.entries.map { BubbleNavItem(label = it.label, icon = it.icon) }
+            val settingsNavItems = remember(strings) {
+                SettingsTab.entries.map { tab ->
+                    val label = when (tab) {
+                        SettingsTab.APPEARANCE -> strings.settingsAppearance
+                        SettingsTab.SOUND -> strings.settingsSound
+                        SettingsTab.ACCOUNT -> strings.settingsAccount
+                        SettingsTab.SOURCES -> strings.settingsSources
+                        SettingsTab.NETWORK -> strings.settingsNetwork
+                    }
+                    BubbleNavItem(label = label, icon = tab.icon)
+                }
             }
             SlidingBubbleTabBar(
                 items = settingsNavItems,
@@ -313,7 +332,7 @@ fun SettingsScreen(
 
         AnimatedContent(
             targetState = activeTab,
-            transitionSpec = { BubbleMotion.sharedAxisX(forward = targetState.ordinal >= initialState.ordinal) },
+            transitionSpec = { BubbleMotion.fadeThrough() },
             modifier = Modifier.weight(1f),
             label = "settings_tab_content"
         ) { tab ->
@@ -328,7 +347,7 @@ fun SettingsScreen(
                         item {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
-                                    text = "Оформление Material 3 (под обложку)",
+                                    text = strings.themeTitle,
                                     style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -385,6 +404,129 @@ fun SettingsScreen(
                                         }
                                     }
                                 }
+                            }
+                        }
+
+                        // Language selector
+                        item(key = "language_selector") {
+                            Surface(
+                                shape = RoundedCornerShape(22.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .clickable { showLanguageDialog = true }
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.padding(16.dp)
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(MaterialTheme.colorScheme.primaryContainer)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Public,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = strings.languageTitle,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = strings.languageSubtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                    ) {
+                                        Text(
+                                            text = "${appLanguage.flag} ${appLanguage.nativeName}",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            if (showLanguageDialog) {
+                                AlertDialog(
+                                    onDismissRequest = { showLanguageDialog = false },
+                                    title = { Text(strings.chooseLanguageTitle) },
+                                    text = {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .verticalScroll(rememberScrollState()),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = strings.chooseLanguageSubtitle,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(bottom = 4.dp)
+                                            )
+                                            AppLanguage.entries.forEach { lang ->
+                                                val selected = appLanguage == lang
+                                                Surface(
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    color = if (selected) {
+                                                        MaterialTheme.colorScheme.primaryContainer
+                                                    } else {
+                                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                                    },
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(14.dp))
+                                                        .clickable {
+                                                            onAppLanguageChange(lang)
+                                                            showLanguageDialog = false
+                                                        }
+                                                ) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = lang.flag,
+                                                            style = MaterialTheme.typography.titleMedium
+                                                        )
+                                                        Spacer(Modifier.width(10.dp))
+                                                        Text(
+                                                            text = lang.nativeName,
+                                                            style = MaterialTheme.typography.bodyLarge,
+                                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                                            modifier = Modifier.weight(1f)
+                                                        )
+                                                        if (selected) {
+                                                            Icon(
+                                                                imageVector = Icons.Default.Check,
+                                                                contentDescription = null,
+                                                                tint = MaterialTheme.colorScheme.primary
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    confirmButton = {
+                                        TextButton(onClick = { showLanguageDialog = false }) {
+                                            Text(strings.closeBtn)
+                                        }
+                                    }
+                                )
                             }
                         }
 

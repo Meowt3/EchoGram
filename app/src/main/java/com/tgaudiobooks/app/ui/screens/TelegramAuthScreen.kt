@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,7 +27,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Visibility
@@ -65,6 +68,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.tgaudiobooks.app.data.model.AppLanguage
 import com.tgaudiobooks.app.data.model.ParsedProxyLink
 import com.tgaudiobooks.app.data.model.TelegramAuthState
 import com.tgaudiobooks.app.data.model.TelegramConnectionStatus
@@ -74,6 +78,7 @@ import com.tgaudiobooks.app.ui.components.BubbleMotion
 import com.tgaudiobooks.app.ui.components.QrCodeGenerator
 import com.tgaudiobooks.app.ui.theme.AppIconPreset
 import com.tgaudiobooks.app.ui.theme.EchoGramBrandIcon
+import com.tgaudiobooks.app.ui.theme.LocalStrings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -103,11 +108,17 @@ fun TelegramAuthScreen(
     onEnableProxy: (Int) -> Unit,
     onToggleUseProxy: (Boolean) -> Unit,
     onRemoveProxy: (Int) -> Unit,
-    onContinueOffline: () -> Unit
+    onContinueOffline: () -> Unit,
+    appLanguage: AppLanguage = AppLanguage.SYSTEM,
+    showLanguagePromptOnStart: Boolean = false,
+    onSelectLanguage: (AppLanguage) -> Unit = {},
+    onDismissLanguagePrompt: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val strings = LocalStrings.current
     var showProxySheet by remember { mutableStateOf(false) }
     var showCustomApiDialog by remember { mutableStateOf(false) }
+    var showLanguageDialog by rememberSaveable { mutableStateOf(showLanguagePromptOnStart) }
 
     var phone by rememberSaveable { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
@@ -164,17 +175,44 @@ fun TelegramAuthScreen(
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { showLanguageDialog = true }
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Public,
+                                contentDescription = strings.languageTitle,
+                                modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = appLanguage.flag,
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
                     FilledTonalButton(
                         onClick = { showProxySheet = true },
                         shape = RoundedCornerShape(14.dp)
                     ) {
                         Icon(Icons.Default.Shield, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(if (proxies.any { it.isEnabled }) "Прокси ✓" else "Прокси")
+                        Text(if (proxies.any { it.isEnabled }) "${strings.authProxyBtn} ✓" else strings.authProxyBtn)
                     }
                     IconButton(onClick = { showCustomApiDialog = true }) {
-                        Icon(Icons.Default.Key, contentDescription = "Свои API ключи")
+                        Icon(Icons.Default.Key, contentDescription = strings.authCustomApiBtn)
                     }
                 }
             }
@@ -196,7 +234,7 @@ fun TelegramAuthScreen(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Войдите в Telegram, чтобы слушать аудиокниги из ваших каналов и чатов",
+                    text = strings.authSubtitle,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
@@ -274,7 +312,7 @@ fun TelegramAuthScreen(
                                 OutlinedTextField(
                                     value = phone,
                                     onValueChange = { phone = it; onClearError() },
-                                    label = { Text("Номер телефона") },
+                                    label = { Text(strings.authPhoneLabel) },
                                     placeholder = { Text("+7 999 123-45-67") },
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(
@@ -294,7 +332,7 @@ fun TelegramAuthScreen(
                                         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                                         Spacer(Modifier.width(8.dp))
                                     }
-                                    Text("Получить код")
+                                    Text(strings.authGetCode)
                                 }
                                 OutlinedButton(
                                     enabled = !isAuthBusy,
@@ -304,7 +342,7 @@ fun TelegramAuthScreen(
                                 ) {
                                     Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(20.dp))
                                     Spacer(Modifier.width(8.dp))
-                                    Text("Войти по QR-коду")
+                                    Text(strings.authQrLogin)
                                 }
                             }
 
@@ -517,6 +555,94 @@ fun TelegramAuthScreen(
             }
         }
         }
+    }
+
+    if (showLanguageDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                onDismissLanguagePrompt()
+                showLanguageDialog = false
+            },
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Public,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Text(strings.chooseLanguageTitle)
+                }
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = strings.chooseLanguageSubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 4.dp)
+                    )
+                    AppLanguage.entries.forEach { lang ->
+                        val selected = appLanguage == lang
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { onSelectLanguage(lang) }
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                            ) {
+                                Text(
+                                    text = lang.flag,
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = lang.nativeName,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDismissLanguagePrompt()
+                        showLanguageDialog = false
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(strings.continueBtn)
+                }
+            }
+        )
     }
 
     if (showProxySheet) {

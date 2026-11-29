@@ -70,6 +70,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -100,6 +101,8 @@ import com.tgaudiobooks.app.ui.screens.SearchScreen
 import com.tgaudiobooks.app.ui.screens.SettingsScreen
 import com.tgaudiobooks.app.ui.screens.TelegramChatScreen
 import com.tgaudiobooks.app.ui.theme.EchoGramTheme
+import com.tgaudiobooks.app.ui.theme.LocalStrings
+import com.tgaudiobooks.app.ui.theme.stringsFor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -161,6 +164,9 @@ fun EchoGramApp(
     val themeMode by viewModel.themeMode.collectAsState()
     val progressBarStyle by viewModel.progressBarStyle.collectAsState()
     val appIcon by viewModel.appIcon.collectAsState()
+    val appLanguage by viewModel.appLanguage.collectAsState()
+    val hasChosenLanguage by viewModel.hasChosenLanguage.collectAsState()
+    val strings = remember(appLanguage) { stringsFor(appLanguage) }
     val isShuffle by viewModel.isShuffle.collectAsState()
     val repeatMode by viewModel.repeatMode.collectAsState()
     val authState by viewModel.telegramRepo.authState.collectAsState()
@@ -316,7 +322,7 @@ fun EchoGramApp(
             openedCategoryTitle ?: categories.firstOrNull { it.id == openedCategoryId }?.title ?: "Категория"
         currentTab == AppTab.LIBRARY && openedLibraryChannel != null -> openedLibraryChannel.title
         currentTab == AppTab.LIBRARY && openedPlaylist != null -> openedPlaylist.name
-        currentTab == AppTab.LIBRARY && activeLibrarySection != null -> activeLibrarySection!!.title
+        currentTab == AppTab.LIBRARY && activeLibrarySection != null -> strings.libraryTabTitle(activeLibrarySection!!)
         else -> "EchoGram"
     }
     var lastSubScreenTitle by remember { mutableStateOf("EchoGram") }
@@ -333,11 +339,14 @@ fun EchoGramApp(
         if (subScreenBackAction != null) {
             subScreenBackAction()
         } else if (pagerState.currentPage != 0) {
-            scope.launch { pagerState.animateScrollToPage(0) }
+            scope.launch {
+                pagerState.animateScrollToPage(0, animationSpec = tween(280, easing = BubbleMotion.EmphasizedEasing))
+            }
         }
     }
 
     EchoGramTheme(themeMode = themeMode, coverBitmap = coverBitmap) {
+        CompositionLocalProvider(LocalStrings provides strings) {
         if (authState !is TelegramAuthState.Connected && !continueOffline) {
             TelegramAuthScreen(
                 authState = authState,
@@ -345,6 +354,8 @@ fun EchoGramApp(
                 isAuthBusy = isAuthBusy,
                 connectionStatus = connectionStatus,
                 appIcon = appIcon,
+                appLanguage = appLanguage,
+                showLanguagePromptOnStart = !hasChosenLanguage,
                 proxies = proxies,
                 hasOfflineTracks = offlineTracks.isNotEmpty(),
                 onInitTdlib = { id, hash -> viewModel.telegramRepo.initialize(id, hash) },
@@ -358,6 +369,8 @@ fun EchoGramApp(
                 onSubmitPassword = { viewModel.telegramRepo.submitTwoFactorPassword(it) },
                 onResetToPhone = { viewModel.telegramRepo.resetToPhoneInput() },
                 onClearError = { viewModel.telegramRepo.clearAuthError() },
+                onSelectLanguage = { viewModel.setAppLanguage(it) },
+                onDismissLanguagePrompt = { viewModel.markLanguagePromptShown() },
                 onParseProxyLink = { viewModel.telegramRepo.parseProxyLink(it) },
                 onAddProxy = { type, server, port, user, pass, secret ->
                     viewModel.addProxy(type, server, port, user, pass, secret, enable = true)
@@ -367,7 +380,7 @@ fun EchoGramApp(
                 onRemoveProxy = { viewModel.removeProxy(it) },
                 onContinueOffline = { continueOffline = true }
             )
-            return@EchoGramTheme
+            return@CompositionLocalProvider
         }
         Box(modifier = Modifier.fillMaxSize()) {
             Scaffold(
@@ -448,10 +461,10 @@ fun EchoGramApp(
                                 )
                             }
                         }
-                        val navItems = remember(tabs) {
+                        val navItems = remember(tabs, strings) {
                             tabs.map { tab ->
                                 BubbleNavItem(
-                                    label = tab.title,
+                                    label = strings.tabTitle(tab),
                                     icon = when (tab) {
                                         AppTab.HOME -> Icons.Default.Home
                                         AppTab.CATEGORIES -> Icons.Default.Category
@@ -482,7 +495,12 @@ fun EchoGramApp(
                                         AppTab.SEARCH -> Unit
                                     }
                                 } else {
-                                    scope.launch { pagerState.animateScrollToPage(index) }
+                                    scope.launch {
+                                        pagerState.animateScrollToPage(
+                                            index,
+                                            animationSpec = tween(280, easing = BubbleMotion.EmphasizedEasing)
+                                        )
+                                    }
                                 }
                             }
                         )
@@ -528,13 +546,23 @@ fun EchoGramApp(
                                 activeLibrarySection = LibrarySubTab.PLAYLISTS
                                 openedLibraryChannelId = null
                                 openedPlaylistId = plId
-                                scope.launch { pagerState.animateScrollToPage(tabs.indexOf(AppTab.LIBRARY)) }
+                                scope.launch {
+                                    pagerState.animateScrollToPage(
+                                        tabs.indexOf(AppTab.LIBRARY),
+                                        animationSpec = tween(280, easing = BubbleMotion.EmphasizedEasing)
+                                    )
+                                }
                             },
                             onOpenLibrarySection = { section ->
                                 activeLibrarySection = section
                                 openedLibraryChannelId = null
                                 openedPlaylistId = null
-                                scope.launch { pagerState.animateScrollToPage(tabs.indexOf(AppTab.LIBRARY)) }
+                                scope.launch {
+                                    pagerState.animateScrollToPage(
+                                        tabs.indexOf(AppTab.LIBRARY),
+                                        animationSpec = tween(280, easing = BubbleMotion.EmphasizedEasing)
+                                    )
+                                }
                             },
                             onTogglePlayPause = { viewModel.togglePlayPause() },
                             onOpenFullPlayer = {
@@ -717,7 +745,12 @@ fun EchoGramApp(
                             activeLibrarySection = LibrarySubTab.CHANNELS
                             openedLibraryChannelId = chId
                             openedPlaylistId = null
-                            scope.launch { pagerState.animateScrollToPage(tabs.indexOf(AppTab.LIBRARY)) }
+                            scope.launch {
+                                pagerState.animateScrollToPage(
+                                    tabs.indexOf(AppTab.LIBRARY),
+                                    animationSpec = tween(280, easing = BubbleMotion.EmphasizedEasing)
+                                )
+                            }
                         },
                         onOpenTelegramChat = { chId, chTitle, chUser, focusMsgId ->
                             viewModel.openTelegramChat(
@@ -739,10 +772,13 @@ fun EchoGramApp(
                     lastActiveChatState = chatUiState
                 }
             }
-            AnimatedVisibility(
+            PillContainerTransformOverlay(
                 visible = chatUiState.target != null,
-                enter = BubbleMotion.chatModalEnter(),
-                exit = BubbleMotion.chatModalExit()
+                sourceBoundsInRoot = null,
+                sourceCornerRadius = 24.dp,
+                sourceColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                targetColor = MaterialTheme.colorScheme.surface,
+                onCollapse = { viewModel.closeTelegramChat() }
             ) {
                 val activeChatState = if (chatUiState.target != null) chatUiState else lastActiveChatState
                 TelegramChatScreen(
@@ -778,6 +814,8 @@ fun EchoGramApp(
                         onProgressBarStyleChange = { viewModel.setProgressBarStyle(it) },
                         appIcon = appIcon,
                         onAppIconChange = { viewModel.setAppIcon(it) },
+                        appLanguage = appLanguage,
+                        onAppLanguageChange = { viewModel.setAppLanguage(it) },
                         authState = authState,
                         authError = authError,
                         isAuthBusy = isAuthBusy,
@@ -923,6 +961,7 @@ fun EchoGramApp(
                     }
                 )
             }
+        }
         }
     }
 }

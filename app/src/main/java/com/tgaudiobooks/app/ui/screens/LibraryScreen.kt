@@ -1,8 +1,9 @@
 package com.tgaudiobooks.app.ui.screens
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import com.tgaudiobooks.app.ui.components.BubbleMotion
+import com.tgaudiobooks.app.ui.components.PillContainerTransformOverlay
+import com.tgaudiobooks.app.ui.theme.LocalStrings
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -11,6 +12,9 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -133,295 +137,29 @@ fun LibraryScreen(
         }
     }
 
-    val screenKey = when {
-        openedChannel != null -> "channel:${openedChannel.channelId}"
-        openedPlaylist != null -> "playlist:${openedPlaylist.id}"
-        activeSection != null -> "section:${activeSection.name}"
-        else -> "hub"
+    val strings = LocalStrings.current
+    var sectionBounds by remember { mutableStateOf<Rect?>(null) }
+    var channelBounds by remember { mutableStateOf<Rect?>(null) }
+    var playlistBounds by remember { mutableStateOf<Rect?>(null) }
+    var lastActiveSection by remember { mutableStateOf<LibrarySubTab?>(null) }
+    var lastOverlayWasChannel by remember { mutableStateOf(true) }
+    LaunchedEffect(activeSection) {
+        if (activeSection != null) {
+            lastActiveSection = activeSection
+        }
     }
-
-    fun libraryDepth(key: String): Int = when {
-        key.startsWith("channel:") || key.startsWith("playlist:") -> 2
-        key.startsWith("section:") -> 1
-        else -> 0
+    LaunchedEffect(openedChannel, openedPlaylist) {
+        when {
+            openedChannel != null -> lastOverlayWasChannel = true
+            openedPlaylist != null -> lastOverlayWasChannel = false
+        }
     }
+    val visibleSection = activeSection ?: lastActiveSection
+    val channelForState = openedChannel ?: lastOpenedChannel
+    val playlistForState = openedPlaylist ?: lastOpenedPlaylist
 
-    AnimatedContent(
-        targetState = screenKey,
-        transitionSpec = {
-            BubbleMotion.sharedAxisX(forward = libraryDepth(targetState) >= libraryDepth(initialState))
-        },
-        label = "library_nav"
-    ) { state ->
-        val channelForState = remember(state, selectedChannels, lastOpenedChannel) {
-            if (state.startsWith("channel:")) {
-                val chId = state.removePrefix("channel:")
-                selectedChannels.firstOrNull { it.channelId == chId } ?: lastOpenedChannel
-            } else null
-        }
-        val playlistForState = remember(state, playlists, lastOpenedPlaylist) {
-            if (state.startsWith("playlist:")) {
-                val plId = state.removePrefix("playlist:")
-                playlists.firstOrNull { it.id == plId } ?: lastOpenedPlaylist
-            } else null
-        }
-        val sectionForState = remember(state) {
-            if (state.startsWith("section:")) {
-                val name = state.removePrefix("section:")
-                LibrarySubTab.entries.firstOrNull { it.name == name }
-            } else null
-        }
-
-        if (state.startsWith("channel:") && channelForState != null) {
-            val allChannelTracks = tracksByChannel[channelForState.channelId].orEmpty()
-            val tracks = remember(allChannelTracks, channelTrackSearch) {
-                val q = channelTrackSearch.trim().lowercase()
-                val base = if (q.isEmpty()) allChannelTracks
-                else allChannelTracks.filter {
-                    it.title.lowercase().contains(q) ||
-                        it.author.lowercase().contains(q) ||
-                        it.description.lowercase().contains(q)
-                }
-                base.distinctBy { it.trackId }
-            }
-            Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.padding(14.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(MaterialTheme.colorScheme.primaryContainer)
-                            ) {
-                                Icon(
-                                    imageVector = sourceTypeIcon(channelForState.sourceType),
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            }
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = channelForState.sourceType.label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Text(
-                                    text = buildString {
-                                        if (channelForState.username.isNotBlank()) append("@${channelForState.username} · ")
-                                        append("${allChannelTracks.size} аудио")
-                                    },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            if (allChannelTracks.isNotEmpty()) {
-                                Button(
-                                    onClick = { onPlayTrack(allChannelTracks.first(), allChannelTracks) },
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Слушать", maxLines = 1)
-                                }
-                            }
-                            FilledTonalButton(
-                                onClick = { onOpenTelegramChat(channelForState) },
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(17.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Открыть чат", maxLines = 1)
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                M3SearchBar(
-                    value = channelTrackSearch,
-                    onValueChange = { channelTrackSearch = it },
-                    placeholder = "Поиск внутри источника..."
-                )
-                Spacer(Modifier.height(12.dp))
-                if (tracks.isEmpty()) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(
-                            text = if (channelTrackSearch.isBlank()) "Аудиофайлы в этом источнике не найдены" else "Ничего не найдено",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                } else {
-                    LazyColumn(
-                        contentPadding = PaddingValues(bottom = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(tracks, key = { it.trackId }) { track ->
-                            AndroidTrackRow(
-                                track = track,
-                                isActive = currentTrack?.trackId == track.trackId,
-                                isPlaying = isPlaying,
-                                isFavorite = track.trackId in favoriteIds,
-                                isCompleted = track.trackId in completedIds,
-                                isOffline = track.trackId in offlineIds,
-                                downloadProgress = downloadingProgress[track.trackId],
-                                onClick = { onPlayTrack(track, allChannelTracks) },
-                                onToggleFavorite = { onToggleFavorite(track) },
-                                onAddToPlaylist = { onAddToPlaylist(track) },
-                                onRequestCover = onRequestCover
-                            )
-                        }
-                    }
-                }
-            }
-            return@AnimatedContent
-        }
-
-        if (state.startsWith("playlist:") && playlistForState != null) {
-            val filteredItems = remember(playlistForState.items, playlistTrackSearch) {
-                val q = playlistTrackSearch.trim().lowercase()
-                val base = if (q.isEmpty()) {
-                    playlistForState.items
-                } else {
-                    playlistForState.items.filter {
-                        it.title.lowercase().contains(q) ||
-                            it.author.lowercase().contains(q) ||
-                            it.channelTitle.lowercase().contains(q)
-                    }
-                }
-                base.distinctBy { it.trackId }
-            }
-
-            Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(14.dp)
-                    ) {
-                        CoverArtworkBox(
-                            coverPath = playlistForState.items.firstOrNull()?.coverPath,
-                            contentDescription = playlistForState.name,
-                            size = 54.dp,
-                            cornerRadius = 14.dp
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "${playlistForState.items.size} аудио",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            if (playlistForState.description.isNotBlank()) {
-                                Text(
-                                    text = playlistForState.description,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                        if (playlistForState.items.isNotEmpty()) {
-                            Button(
-                                onClick = { onPlayTrack(playlistForState.items.first(), playlistForState.items) },
-                                shape = RoundedCornerShape(14.dp)
-                            ) {
-                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Играть")
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                M3SearchBar(
-                    value = playlistTrackSearch,
-                    onValueChange = { playlistTrackSearch = it },
-                    placeholder = "Поиск в плейлисте..."
-                )
-                Spacer(Modifier.height(12.dp))
-                if (filteredItems.isEmpty()) {
-                    Surface(
-                        shape = RoundedCornerShape(22.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = if (playlistForState.items.isEmpty()) {
-                                "Плейлист пока пуст. Добавляйте аудио через кнопку «+» у любого трека."
-                            } else {
-                                "По вашему запросу ничего не найдено."
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(24.dp)
-                        )
-                    }
-                } else {
-                    LazyColumn(
-                        contentPadding = PaddingValues(bottom = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(filteredItems, key = { it.trackId }) { track ->
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Box(modifier = Modifier.weight(1f)) {
-                                    AndroidTrackRow(
-                                        track = track,
-                                        isActive = currentTrack?.trackId == track.trackId,
-                                        isPlaying = isPlaying,
-                                        isFavorite = track.trackId in favoriteIds,
-                                        isCompleted = track.trackId in completedIds,
-                                        isOffline = track.trackId in offlineIds,
-                                        downloadProgress = downloadingProgress[track.trackId],
-                                        onClick = { onPlayTrack(track, playlistForState.items) },
-                                        onToggleFavorite = { onToggleFavorite(track) },
-                                        onAddToPlaylist = { onAddToPlaylist(track) },
-                                        onRequestCover = onRequestCover
-                                    )
-                                }
-                                IconButton(onClick = { onRemoveFromPlaylist(playlistForState.id, track.trackId) }) {
-                                    Icon(
-                                        imageVector = Icons.Default.Delete,
-                                        contentDescription = "Убрать из плейлиста",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            return@AnimatedContent
-        }
-
-        if (state == "hub" || sectionForState == null) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        run {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(16.dp),
@@ -434,7 +172,7 @@ fun LibraryScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Библиотека", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+                            Text(strings.libraryHeader, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
                             Text(
                                 text = "Выберите раздел для просмотра, офлайн-доступа и статистики",
                                 style = MaterialTheme.typography.bodySmall,
@@ -486,14 +224,19 @@ fun LibraryScreen(
                             MaterialTheme.colorScheme.onTertiaryContainer
                         )
                     }
+                    var rowBounds by remember { mutableStateOf<Rect?>(null) }
                     Surface(
                         shape = RoundedCornerShape(22.dp),
                         color = MaterialTheme.colorScheme.surfaceContainer,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.24f)),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .onGloballyPositioned { rowBounds = it.boundsInRoot() }
                             .clip(RoundedCornerShape(22.dp))
-                            .clickable { onActiveSectionChange(tab) }
+                            .clickable {
+                                sectionBounds = rowBounds
+                                onActiveSectionChange(tab)
+                            }
                     ) {
                         Row(
                             modifier = Modifier.padding(16.dp),
@@ -510,7 +253,7 @@ fun LibraryScreen(
                             }
                             Spacer(Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(tab.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text(strings.libraryTabTitle(tab), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                 Text(
                                     text = countLabel,
                                     style = MaterialTheme.typography.bodySmall,
@@ -526,10 +269,23 @@ fun LibraryScreen(
                     }
                 }
             }
-            return@AnimatedContent
         }
 
-        when (sectionForState) {
+        PillContainerTransformOverlay(
+            visible = activeSection != null,
+            sourceBoundsInRoot = sectionBounds,
+            sourceCornerRadius = 22.dp,
+            sourceColor = MaterialTheme.colorScheme.surfaceContainer,
+            targetColor = MaterialTheme.colorScheme.background,
+            onCollapse = { onActiveSectionChange(null) }
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+            ) {
+                visibleSection?.let { section ->
+                    when (section) {
             LibrarySubTab.FAVORITES -> {
                 var favQuery by remember { mutableStateOf("") }
                 val filtered = remember(favorites, favQuery) {
@@ -669,13 +425,18 @@ fun LibraryScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             items(filtered, key = { it.id }) { pl ->
+                                var rowBounds by remember { mutableStateOf<Rect?>(null) }
                                 Surface(
                                     shape = RoundedCornerShape(22.dp),
                                     color = MaterialTheme.colorScheme.surfaceContainer,
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .onGloballyPositioned { rowBounds = it.boundsInRoot() }
                                         .clip(RoundedCornerShape(22.dp))
-                                        .clickable { onOpenedPlaylistChange(pl) }
+                                        .clickable {
+                                            playlistBounds = rowBounds
+                                            onOpenedPlaylistChange(pl)
+                                        }
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -783,13 +544,18 @@ fun LibraryScreen(
                                 val context = LocalContext.current
                                 val tracks = tracksByChannel[ch.channelId].orEmpty()
                                 val firstCover = tracks.firstOrNull { !it.coverPath.isNullOrBlank() }?.coverPath
+                                var rowBounds by remember { mutableStateOf<Rect?>(null) }
                                 Surface(
                                     shape = RoundedCornerShape(22.dp),
                                     color = MaterialTheme.colorScheme.surfaceContainer,
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .onGloballyPositioned { rowBounds = it.boundsInRoot() }
                                         .clip(RoundedCornerShape(22.dp))
-                                        .clickable { onOpenedChannelChange(ch) }
+                                        .clickable {
+                                            channelBounds = rowBounds
+                                            onOpenedChannelChange(ch)
+                                        }
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(14.dp),
@@ -1251,6 +1017,272 @@ fun LibraryScreen(
                                                 text = formatMinutesRu(secs),
                                                 style = MaterialTheme.typography.labelLarge,
                                                 color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+                }
+            }
+        }
+        }
+
+        PillContainerTransformOverlay(
+            visible = openedChannel != null || openedPlaylist != null,
+            sourceBoundsInRoot = if (lastOverlayWasChannel) channelBounds else playlistBounds,
+            sourceCornerRadius = 22.dp,
+            sourceColor = MaterialTheme.colorScheme.surfaceContainer,
+            targetColor = MaterialTheme.colorScheme.background,
+            onCollapse = {
+                if (openedChannel != null) onOpenedChannelChange(null)
+                else onOpenedPlaylistChange(null)
+            }
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+            ) {
+                if (lastOverlayWasChannel && channelForState != null) {
+                    val allChannelTracks = tracksByChannel[channelForState.channelId].orEmpty()
+                    val tracks = remember(allChannelTracks, channelTrackSearch) {
+                        val q = channelTrackSearch.trim().lowercase()
+                        val base = if (q.isEmpty()) allChannelTracks
+                        else allChannelTracks.filter {
+                            it.title.lowercase().contains(q) ||
+                                it.author.lowercase().contains(q) ||
+                                it.description.lowercase().contains(q)
+                        }
+                        base.distinctBy { it.trackId }
+                    }
+                    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.padding(14.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(MaterialTheme.colorScheme.primaryContainer)
+                                    ) {
+                                        Icon(
+                                            imageVector = sourceTypeIcon(channelForState.sourceType),
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = channelForState.sourceType.label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(
+                                            text = buildString {
+                                                if (channelForState.username.isNotBlank()) append("@${channelForState.username} · ")
+                                                append("${allChannelTracks.size} аудио")
+                                            },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    if (allChannelTracks.isNotEmpty()) {
+                                        Button(
+                                            onClick = { onPlayTrack(allChannelTracks.first(), allChannelTracks) },
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(strings.listenBtn, maxLines = 1)
+                                        }
+                                    }
+                                    FilledTonalButton(
+                                        onClick = { onOpenTelegramChat(channelForState) },
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(17.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Открыть чат", maxLines = 1)
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        M3SearchBar(
+                            value = channelTrackSearch,
+                            onValueChange = { channelTrackSearch = it },
+                            placeholder = "Поиск внутри источника..."
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        if (tracks.isEmpty()) {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = if (channelTrackSearch.isBlank()) "Аудиофайлы в этом источнике не найдены" else "Ничего не найдено",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        } else {
+                            LazyColumn(
+                                contentPadding = PaddingValues(bottom = 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                items(tracks, key = { it.trackId }) { track ->
+                                    AndroidTrackRow(
+                                        track = track,
+                                        isActive = currentTrack?.trackId == track.trackId,
+                                        isPlaying = isPlaying,
+                                        isFavorite = track.trackId in favoriteIds,
+                                        isCompleted = track.trackId in completedIds,
+                                        isOffline = track.trackId in offlineIds,
+                                        downloadProgress = downloadingProgress[track.trackId],
+                                        onClick = { onPlayTrack(track, allChannelTracks) },
+                                        onToggleFavorite = { onToggleFavorite(track) },
+                                        onAddToPlaylist = { onAddToPlaylist(track) },
+                                        onRequestCover = onRequestCover
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else if (playlistForState != null) {
+                    val filteredItems = remember(playlistForState.items, playlistTrackSearch) {
+                        val q = playlistTrackSearch.trim().lowercase()
+                        val base = if (q.isEmpty()) {
+                            playlistForState.items
+                        } else {
+                            playlistForState.items.filter {
+                                it.title.lowercase().contains(q) ||
+                                    it.author.lowercase().contains(q) ||
+                                    it.channelTitle.lowercase().contains(q)
+                            }
+                        }
+                        base.distinctBy { it.trackId }
+                    }
+
+                    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(14.dp)
+                            ) {
+                                CoverArtworkBox(
+                                    coverPath = playlistForState.items.firstOrNull()?.coverPath,
+                                    contentDescription = playlistForState.name,
+                                    size = 54.dp,
+                                    cornerRadius = 14.dp
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${playlistForState.items.size} аудио",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    if (playlistForState.description.isNotBlank()) {
+                                        Text(
+                                            text = playlistForState.description,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                if (playlistForState.items.isNotEmpty()) {
+                                    Button(
+                                        onClick = { onPlayTrack(playlistForState.items.first(), playlistForState.items) },
+                                        shape = RoundedCornerShape(14.dp)
+                                    ) {
+                                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(strings.playBtn)
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        M3SearchBar(
+                            value = playlistTrackSearch,
+                            onValueChange = { playlistTrackSearch = it },
+                            placeholder = "Поиск в плейлисте..."
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        if (filteredItems.isEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(22.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = if (playlistForState.items.isEmpty()) {
+                                        "Плейлист пока пуст. Добавляйте аудио через кнопку «+» у любого трека."
+                                    } else {
+                                        "По вашему запросу ничего не найдено."
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(24.dp)
+                                )
+                            }
+                        } else {
+                            LazyColumn(
+                                contentPadding = PaddingValues(bottom = 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                items(filteredItems, key = { it.trackId }) { track ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            AndroidTrackRow(
+                                                track = track,
+                                                isActive = currentTrack?.trackId == track.trackId,
+                                                isPlaying = isPlaying,
+                                                isFavorite = track.trackId in favoriteIds,
+                                                isCompleted = track.trackId in completedIds,
+                                                isOffline = track.trackId in offlineIds,
+                                                downloadProgress = downloadingProgress[track.trackId],
+                                                onClick = { onPlayTrack(track, playlistForState.items) },
+                                                onToggleFavorite = { onToggleFavorite(track) },
+                                                onAddToPlaylist = { onAddToPlaylist(track) },
+                                                onRequestCover = onRequestCover
+                                            )
+                                        }
+                                        IconButton(onClick = { onRemoveFromPlaylist(playlistForState.id, track.trackId) }) {
+                                            Icon(
+                                                imageVector = Icons.Default.Delete,
+                                                contentDescription = "Убрать из плейлиста",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
                                     }

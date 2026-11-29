@@ -109,7 +109,9 @@ import com.tgaudiobooks.app.data.model.LibrarySubTab
 import com.tgaudiobooks.app.data.model.MixCollection
 import com.tgaudiobooks.app.data.model.SourceType
 import com.tgaudiobooks.app.data.model.UserPlaylist
+import com.tgaudiobooks.app.ui.components.PillContainerTransformOverlay
 import com.tgaudiobooks.app.ui.components.PlayingEqualizerBars
+import com.tgaudiobooks.app.ui.theme.LocalStrings
 import java.io.File
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -252,11 +254,13 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     tasteClusters: List<String> = emptyList()
 ) {
+    val strings = LocalStrings.current
     val allCollections = remember(mixes, autoPlaylists) { mixes + autoPlaylists }
     val openedMix = remember(allCollections, openedMixId) {
         allCollections.firstOrNull { it.id == openedMixId }
     }
     var lastOpenedMix by remember { mutableStateOf<MixCollection?>(null) }
+    var openedMixBounds by remember { mutableStateOf<Rect?>(null) }
     LaunchedEffect(openedMix) {
         if (openedMix != null) {
             lastOpenedMix = openedMix
@@ -266,36 +270,11 @@ fun HomeScreen(
     val savedPlaylistNames = remember(playlists) {
         playlists.mapTo(HashSet(playlists.size)) { it.name.lowercase() }
     }
-    val screenMode = when {
-        !isTelegramConnected || selectedChannelsCount == 0 -> "empty"
-        openedMix != null -> "detail:${openedMix.id}"
-        else -> "feed"
-    }
+    val detailMix = openedMix ?: lastOpenedMix
 
-    AnimatedContent(
-        targetState = screenMode,
-        transitionSpec = {
-            if (targetState.startsWith("detail:") && !initialState.startsWith("detail:")) {
-                BubbleMotion.sharedAxisX(forward = true)
-            } else if (!targetState.startsWith("detail:") && initialState.startsWith("detail:")) {
-                BubbleMotion.sharedAxisX(forward = false)
-            } else {
-                BubbleMotion.fadeThrough()
-            }
-        },
-        label = "home_screen_mode"
-    ) { mode ->
-        val detailMix = remember(mode, allCollections, lastOpenedMix) {
-            if (mode.startsWith("detail:")) {
-                val id = mode.removePrefix("detail:")
-                allCollections.firstOrNull { it.id == id } ?: lastOpenedMix
-            } else {
-                null
-            }
-        }
-        when {
-            mode == "empty" -> {
-                Column(
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (!isTelegramConnected || selectedChannelsCount == 0) {
+            Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(20.dp),
@@ -351,163 +330,8 @@ fun HomeScreen(
                         }
                     }
                 }
-            }
-
-            mode.startsWith("detail:") && detailMix != null -> {
-                var mixQuery by remember(detailMix.id) { mutableStateOf("") }
-                val filteredMixTracks = remember(detailMix.tracks, mixQuery) {
-                    val q = mixQuery.trim().lowercase()
-                    val base = if (q.isEmpty()) detailMix.tracks
-                    else detailMix.tracks.filter {
-                        it.title.lowercase().contains(q) ||
-                            it.author.lowercase().contains(q) ||
-                            it.channelTitle.lowercase().contains(q) ||
-                            it.description.lowercase().contains(q)
-                    }
-                    base.distinctBy { it.trackId }
-                }
-                val alreadySaved = remember(playlists, detailMix.title) {
-                    playlists.any { it.name.equals(detailMix.title, ignoreCase = true) }
-                }
-
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    item {
-                        Surface(
-                            shape = RoundedCornerShape(24.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    CoverArtworkBox(
-                                        coverPath = detailMix.coverPath,
-                                        contentDescription = detailMix.title,
-                                        size = 84.dp,
-                                        cornerRadius = 18.dp
-                                    )
-                                    Spacer(Modifier.width(14.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = detailMix.kicker.ifBlank {
-                                                if (detailMix.isAutoPlaylist) "Авто-плейлист · Собрано алгоритмом" else "Микс"
-                                            },
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                        Text(
-                                            text = detailMix.title,
-                                            style = MaterialTheme.typography.titleLarge,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = detailMix.subtitle,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                                if (detailMix.description.isNotBlank()) {
-                                    Text(
-                                        text = detailMix.description,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                if (detailMix.tracks.isNotEmpty()) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                        Button(
-                                            onClick = { detailMix.tracks.firstOrNull()?.let { onPlayTrack(it, detailMix.tracks) } },
-                                            shape = RoundedCornerShape(14.dp),
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("Слушать")
-                                        }
-                                        FilledTonalButton(
-                                            onClick = { onPlayShuffled(detailMix.tracks) },
-                                            shape = RoundedCornerShape(14.dp),
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Icon(Icons.Default.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("Перемешать")
-                                        }
-                                    }
-                                    if (detailMix.isAutoPlaylist) {
-                                        FilledTonalButton(
-                                            enabled = !alreadySaved,
-                                            onClick = { onSaveAutoPlaylist(detailMix) },
-                                            shape = RoundedCornerShape(14.dp),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Icon(
-                                                imageVector = if (alreadySaved) Icons.Default.Check else Icons.Default.BookmarkAdd,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(if (alreadySaved) "Сохранено в ваших плейлистах" else "Сохранить в мои плейлисты")
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (detailMix.tracks.size > 4) {
-                        item {
-                            M3SearchBar(
-                                value = mixQuery,
-                                onValueChange = { mixQuery = it },
-                                placeholder = "Поиск внутри подборки..."
-                            )
-                        }
-                    }
-
-                    if (filteredMixTracks.isEmpty()) {
-                        item {
-                            Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainer,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = "Ничего не найдено по вашему запросу.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(24.dp)
-                                )
-                            }
-                        }
-                    } else {
-                        items(filteredMixTracks, key = { it.trackId }) { track ->
-                            AndroidTrackRow(
-                                track = track,
-                                isActive = currentTrack?.trackId == track.trackId,
-                                isPlaying = isPlaying,
-                                isFavorite = track.trackId in favoriteIds,
-                                isCompleted = track.trackId in completedIds,
-                                isOffline = track.trackId in offlineIds,
-                                downloadProgress = downloadingProgress[track.trackId],
-                                onClick = { onPlayTrack(track, detailMix.tracks) },
-                                onToggleFavorite = { onToggleFavorite(track) },
-                                onAddToPlaylist = { onAddToPlaylist(track) },
-                                onRequestCover = onRequestCover
-                            )
-                        }
-                    }
-                }
-            }
-
-            else -> {
-                LazyColumn(
+        } else {
+            LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(20.dp)
@@ -520,7 +344,7 @@ fun HomeScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("Главная", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+                                Text(strings.homeHeader, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
                                 Text(
                                     text = "Источников: $selectedChannelsCount · Треков: ${tracks.size}",
                                     style = MaterialTheme.typography.bodySmall,
@@ -627,13 +451,18 @@ fun HomeScreen(
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 items(mixes, key = { it.id }) { mix ->
                                     val context = LocalContext.current
+                                    var cardBounds by remember { mutableStateOf<Rect?>(null) }
                                     Card(
                                         shape = RoundedCornerShape(22.dp),
                                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.22f)),
                                         modifier = Modifier
                                             .width(178.dp)
-                                            .clickable { onOpenMixId(mix.id) }
+                                            .onGloballyPositioned { cardBounds = it.boundsInRoot() }
+                                            .clickable {
+                                                openedMixBounds = cardBounds
+                                                onOpenMixId(mix.id)
+                                            }
                                     ) {
                                         Column(modifier = Modifier.padding(12.dp)) {
                                             Box(
@@ -762,13 +591,18 @@ fun HomeScreen(
                             ) {
                                 rowItems.forEach { apl ->
                                     val saved = apl.title.lowercase() in savedPlaylistNames
+                                    var cardBounds by remember { mutableStateOf<Rect?>(null) }
                                     Card(
                                         shape = RoundedCornerShape(22.dp),
                                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.22f)),
                                         modifier = Modifier
                                             .weight(1f)
-                                            .clickable { onOpenMixId(apl.id) }
+                                            .onGloballyPositioned { cardBounds = it.boundsInRoot() }
+                                            .clickable {
+                                                openedMixBounds = cardBounds
+                                                onOpenMixId(apl.id)
+                                            }
                                     ) {
                                         Column(modifier = Modifier.padding(12.dp)) {
                                             Box(
@@ -1044,6 +878,169 @@ fun HomeScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+        PillContainerTransformOverlay(
+            visible = openedMix != null && isTelegramConnected && selectedChannelsCount > 0,
+            sourceBoundsInRoot = openedMixBounds,
+            sourceCornerRadius = 22.dp,
+            sourceColor = MaterialTheme.colorScheme.surfaceContainer,
+            targetColor = MaterialTheme.colorScheme.background,
+            onCollapse = { onOpenMixId(null) }
+        ) {
+            detailMix?.let { mix ->
+                var mixQuery by remember(mix.id) { mutableStateOf("") }
+                val filteredMixTracks = remember(mix.tracks, mixQuery) {
+                    val q = mixQuery.trim().lowercase()
+                    val base = if (q.isEmpty()) mix.tracks
+                    else mix.tracks.filter {
+                        it.title.lowercase().contains(q) ||
+                            it.author.lowercase().contains(q) ||
+                            it.channelTitle.lowercase().contains(q) ||
+                            it.description.lowercase().contains(q)
+                    }
+                    base.distinctBy { it.trackId }
+                }
+                val alreadySaved = remember(playlists, mix.title) {
+                    playlists.any { it.name.equals(mix.title, ignoreCase = true) }
+                }
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    CoverArtworkBox(
+                                        coverPath = mix.coverPath,
+                                        contentDescription = mix.title,
+                                        size = 84.dp,
+                                        cornerRadius = 18.dp
+                                    )
+                                    Spacer(Modifier.width(14.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = mix.kicker.ifBlank {
+                                                if (mix.isAutoPlaylist) "Авто-плейлист · Собрано алгоритмом" else "Микс"
+                                            },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(
+                                            text = mix.title,
+                                            style = MaterialTheme.typography.titleLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = mix.subtitle,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                if (mix.description.isNotBlank()) {
+                                    Text(
+                                        text = mix.description,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (mix.tracks.isNotEmpty()) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                        Button(
+                                            onClick = { mix.tracks.firstOrNull()?.let { onPlayTrack(it, mix.tracks) } },
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(strings.listenBtn)
+                                        }
+                                        FilledTonalButton(
+                                            onClick = { onPlayShuffled(mix.tracks) },
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(Icons.Default.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(strings.shuffleBtn)
+                                        }
+                                    }
+                                    if (mix.isAutoPlaylist) {
+                                        FilledTonalButton(
+                                            enabled = !alreadySaved,
+                                            onClick = { onSaveAutoPlaylist(mix) },
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Icon(
+                                                imageVector = if (alreadySaved) Icons.Default.Check else Icons.Default.BookmarkAdd,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(if (alreadySaved) "Сохранено в ваших плейлистах" else "Сохранить в мои плейлисты")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (mix.tracks.size > 4) {
+                        item {
+                            M3SearchBar(
+                                value = mixQuery,
+                                onValueChange = { mixQuery = it },
+                                placeholder = "Поиск внутри подборки..."
+                            )
+                        }
+                    }
+
+                    if (filteredMixTracks.isEmpty()) {
+                        item {
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Ничего не найдено по вашему запросу.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(24.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        items(filteredMixTracks, key = { it.trackId }) { track ->
+                            AndroidTrackRow(
+                                track = track,
+                                isActive = currentTrack?.trackId == track.trackId,
+                                isPlaying = isPlaying,
+                                isFavorite = track.trackId in favoriteIds,
+                                isCompleted = track.trackId in completedIds,
+                                isOffline = track.trackId in offlineIds,
+                                downloadProgress = downloadingProgress[track.trackId],
+                                onClick = { onPlayTrack(track, mix.tracks) },
+                                onToggleFavorite = { onToggleFavorite(track) },
+                                onAddToPlaylist = { onAddToPlaylist(track) },
+                                onRequestCover = onRequestCover
+                            )
                         }
                     }
                 }

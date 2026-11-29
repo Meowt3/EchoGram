@@ -2,6 +2,7 @@ package com.tgaudiobooks.app.ui.screens
 
 import androidx.compose.animation.AnimatedContent
 import com.tgaudiobooks.app.ui.components.BubbleMotion
+import com.tgaudiobooks.app.ui.theme.LocalStrings
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -108,6 +109,8 @@ fun SearchScreen(
     }
     val displayed = remember(filtered) { filtered.distinctBy { it.trackId }.take(200) }
 
+    val strings = LocalStrings.current
+
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Spacer(Modifier.height(16.dp))
         Row(
@@ -116,7 +119,7 @@ fun SearchScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("Поиск по источникам", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text(strings.searchHeader, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 Text(
                     text = "Индексировано ${allSourceTracks.size} треков из ${selectedChannels.size} источников",
                     style = MaterialTheme.typography.bodySmall,
@@ -131,7 +134,7 @@ fun SearchScreen(
         M3SearchBar(
             value = query,
             onValueChange = { query = it },
-            placeholder = "Введите название книги, автора или тему..."
+            placeholder = strings.searchPlaceholder
         )
 
         if (selectedChannels.isNotEmpty()) {
