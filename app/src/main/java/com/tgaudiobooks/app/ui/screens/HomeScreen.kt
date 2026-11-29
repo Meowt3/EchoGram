@@ -85,12 +85,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -244,6 +247,7 @@ fun HomeScreen(
     onOpenLibrarySection: (LibrarySubTab) -> Unit = {},
     onTogglePlayPause: () -> Unit = {},
     onOpenFullPlayer: () -> Unit = {},
+    onContinueCardBoundsChanged: (Rect) -> Unit = {},
     onRefreshTracks: () -> Unit,
     onOpenSettings: () -> Unit,
     tasteClusters: List<String> = emptyList()
@@ -251,6 +255,12 @@ fun HomeScreen(
     val allCollections = remember(mixes, autoPlaylists) { mixes + autoPlaylists }
     val openedMix = remember(allCollections, openedMixId) {
         allCollections.firstOrNull { it.id == openedMixId }
+    }
+    var lastOpenedMix by remember { mutableStateOf<MixCollection?>(null) }
+    LaunchedEffect(openedMix) {
+        if (openedMix != null) {
+            lastOpenedMix = openedMix
+        }
     }
     val autoPlaylistRows = remember(autoPlaylists) { autoPlaylists.chunked(2) }
     val savedPlaylistNames = remember(playlists) {
@@ -264,9 +274,25 @@ fun HomeScreen(
 
     AnimatedContent(
         targetState = screenMode,
-        transitionSpec = { BubbleMotion.bubbleContentTransform() },
+        transitionSpec = {
+            if (targetState.startsWith("detail:") && !initialState.startsWith("detail:")) {
+                BubbleMotion.sharedAxisX(forward = true)
+            } else if (!targetState.startsWith("detail:") && initialState.startsWith("detail:")) {
+                BubbleMotion.sharedAxisX(forward = false)
+            } else {
+                BubbleMotion.fadeThrough()
+            }
+        },
         label = "home_screen_mode"
     ) { mode ->
+        val detailMix = remember(mode, allCollections, lastOpenedMix) {
+            if (mode.startsWith("detail:")) {
+                val id = mode.removePrefix("detail:")
+                allCollections.firstOrNull { it.id == id } ?: lastOpenedMix
+            } else {
+                null
+            }
+        }
         when {
             mode == "empty" -> {
                 Column(
@@ -327,20 +353,21 @@ fun HomeScreen(
                 }
             }
 
-            mode.startsWith("detail:") && openedMix != null -> {
-                var mixQuery by remember(openedMix.id) { mutableStateOf("") }
-                val filteredMixTracks = remember(openedMix.tracks, mixQuery) {
+            mode.startsWith("detail:") && detailMix != null -> {
+                var mixQuery by remember(detailMix.id) { mutableStateOf("") }
+                val filteredMixTracks = remember(detailMix.tracks, mixQuery) {
                     val q = mixQuery.trim().lowercase()
-                    if (q.isEmpty()) openedMix.tracks
-                    else openedMix.tracks.filter {
+                    val base = if (q.isEmpty()) detailMix.tracks
+                    else detailMix.tracks.filter {
                         it.title.lowercase().contains(q) ||
                             it.author.lowercase().contains(q) ||
                             it.channelTitle.lowercase().contains(q) ||
                             it.description.lowercase().contains(q)
                     }
+                    base.distinctBy { it.trackId }
                 }
-                val alreadySaved = remember(playlists, openedMix.title) {
-                    playlists.any { it.name.equals(openedMix.title, ignoreCase = true) }
+                val alreadySaved = remember(playlists, detailMix.title) {
+                    playlists.any { it.name.equals(detailMix.title, ignoreCase = true) }
                 }
 
                 LazyColumn(
@@ -357,45 +384,45 @@ fun HomeScreen(
                             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     CoverArtworkBox(
-                                        coverPath = openedMix.coverPath,
-                                        contentDescription = openedMix.title,
+                                        coverPath = detailMix.coverPath,
+                                        contentDescription = detailMix.title,
                                         size = 84.dp,
                                         cornerRadius = 18.dp
                                     )
                                     Spacer(Modifier.width(14.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = openedMix.kicker.ifBlank {
-                                                if (openedMix.isAutoPlaylist) "Авто-плейлист · Собрано алгоритмом" else "Микс"
+                                            text = detailMix.kicker.ifBlank {
+                                                if (detailMix.isAutoPlaylist) "Авто-плейлист · Собрано алгоритмом" else "Микс"
                                             },
                                             style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.primary
                                         )
                                         Text(
-                                            text = openedMix.title,
+                                            text = detailMix.title,
                                             style = MaterialTheme.typography.titleLarge,
                                             fontWeight = FontWeight.Bold,
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = openedMix.subtitle,
+                                            text = detailMix.subtitle,
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
-                                if (openedMix.description.isNotBlank()) {
+                                if (detailMix.description.isNotBlank()) {
                                     Text(
-                                        text = openedMix.description,
+                                        text = detailMix.description,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                if (openedMix.tracks.isNotEmpty()) {
+                                if (detailMix.tracks.isNotEmpty()) {
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                         Button(
-                                            onClick = { openedMix.tracks.firstOrNull()?.let { onPlayTrack(it, openedMix.tracks) } },
+                                            onClick = { detailMix.tracks.firstOrNull()?.let { onPlayTrack(it, detailMix.tracks) } },
                                             shape = RoundedCornerShape(14.dp),
                                             modifier = Modifier.weight(1f)
                                         ) {
@@ -404,7 +431,7 @@ fun HomeScreen(
                                             Text("Слушать")
                                         }
                                         FilledTonalButton(
-                                            onClick = { onPlayShuffled(openedMix.tracks) },
+                                            onClick = { onPlayShuffled(detailMix.tracks) },
                                             shape = RoundedCornerShape(14.dp),
                                             modifier = Modifier.weight(1f)
                                         ) {
@@ -413,10 +440,10 @@ fun HomeScreen(
                                             Text("Перемешать")
                                         }
                                     }
-                                    if (openedMix.isAutoPlaylist) {
+                                    if (detailMix.isAutoPlaylist) {
                                         FilledTonalButton(
                                             enabled = !alreadySaved,
-                                            onClick = { onSaveAutoPlaylist(openedMix) },
+                                            onClick = { onSaveAutoPlaylist(detailMix) },
                                             shape = RoundedCornerShape(14.dp),
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
@@ -434,7 +461,7 @@ fun HomeScreen(
                         }
                     }
 
-                    if (openedMix.tracks.size > 4) {
+                    if (detailMix.tracks.size > 4) {
                         item {
                             M3SearchBar(
                                 value = mixQuery,
@@ -469,7 +496,7 @@ fun HomeScreen(
                                 isCompleted = track.trackId in completedIds,
                                 isOffline = track.trackId in offlineIds,
                                 downloadProgress = downloadingProgress[track.trackId],
-                                onClick = { onPlayTrack(track, openedMix.tracks) },
+                                onClick = { onPlayTrack(track, detailMix.tracks) },
                                 onToggleFavorite = { onToggleFavorite(track) },
                                 onAddToPlaylist = { onAddToPlaylist(track) },
                                 onRequestCover = onRequestCover
@@ -531,7 +558,8 @@ fun HomeScreen(
                                 positionMsFlow = positionMsFlow,
                                 durationMsFlow = durationMsFlow,
                                 onOpenFullPlayer = onOpenFullPlayer,
-                                onTogglePlayPause = onTogglePlayPause
+                                onTogglePlayPause = onTogglePlayPause,
+                                onBoundsChanged = onContinueCardBoundsChanged
                             )
                         }
                     }
@@ -1031,7 +1059,8 @@ private fun ContinueListeningCard(
     positionMsFlow: StateFlow<Long>,
     durationMsFlow: StateFlow<Long>,
     onOpenFullPlayer: () -> Unit,
-    onTogglePlayPause: () -> Unit
+    onTogglePlayPause: () -> Unit,
+    onBoundsChanged: (Rect) -> Unit = {}
 ) {
     val positionMs by positionMsFlow.collectAsState()
     val durationMs by durationMsFlow.collectAsState()
@@ -1056,6 +1085,7 @@ private fun ContinueListeningCard(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
         modifier = Modifier
             .fillMaxWidth()
+            .onGloballyPositioned { onBoundsChanged(it.boundsInRoot()) }
             .clip(RoundedCornerShape(24.dp))
             .clickable { onOpenFullPlayer() }
     ) {

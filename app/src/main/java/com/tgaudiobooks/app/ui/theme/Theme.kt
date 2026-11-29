@@ -1,6 +1,8 @@
 package com.tgaudiobooks.app.ui.theme
 
 import android.graphics.Bitmap
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -21,6 +23,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.graphics.ColorUtils
 import androidx.palette.graphics.Palette
 import com.tgaudiobooks.app.data.model.ThemeMode
+import com.tgaudiobooks.app.ui.components.BubbleMotion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -145,6 +148,16 @@ private val EchoGramTypography = Typography(
 )
 
 @Composable
+private fun animateThemeColor(target: Color, label: String): Color {
+    val color by animateColorAsState(
+        targetValue = target,
+        animationSpec = tween(durationMillis = 420, easing = BubbleMotion.SmoothStandard),
+        label = label
+    )
+    return color
+}
+
+@Composable
 fun EchoGramTheme(
     themeMode: ThemeMode,
     coverBitmap: Bitmap?,
@@ -161,12 +174,34 @@ fun EchoGramTheme(
         palettePair = extractSeedAndAccentFromBitmap(coverBitmap)
     }
 
-    val colorScheme = remember(palettePair, isDark) {
+    val targetScheme = remember(palettePair, isDark) {
         buildDynamicColorScheme(palettePair.first, isDark, palettePair.second)
     }
 
+    val animatedScheme = targetScheme.copy(
+        primary = animateThemeColor(targetScheme.primary, "m3_primary"),
+        onPrimary = animateThemeColor(targetScheme.onPrimary, "m3_onPrimary"),
+        primaryContainer = animateThemeColor(targetScheme.primaryContainer, "m3_primaryContainer"),
+        onPrimaryContainer = animateThemeColor(targetScheme.onPrimaryContainer, "m3_onPrimaryContainer"),
+        secondary = animateThemeColor(targetScheme.secondary, "m3_secondary"),
+        secondaryContainer = animateThemeColor(targetScheme.secondaryContainer, "m3_secondaryContainer"),
+        onSecondaryContainer = animateThemeColor(targetScheme.onSecondaryContainer, "m3_onSecondaryContainer"),
+        tertiary = animateThemeColor(targetScheme.tertiary, "m3_tertiary"),
+        tertiaryContainer = animateThemeColor(targetScheme.tertiaryContainer, "m3_tertiaryContainer"),
+        surface = animateThemeColor(targetScheme.surface, "m3_surface"),
+        background = animateThemeColor(targetScheme.background, "m3_background"),
+        surfaceContainerLow = animateThemeColor(targetScheme.surfaceContainerLow, "m3_surfaceContainerLow"),
+        surfaceContainer = animateThemeColor(targetScheme.surfaceContainer, "m3_surfaceContainer"),
+        surfaceContainerHigh = animateThemeColor(targetScheme.surfaceContainerHigh, "m3_surfaceContainerHigh"),
+        surfaceContainerHighest = animateThemeColor(targetScheme.surfaceContainerHighest, "m3_surfaceContainerHighest"),
+        onSurface = animateThemeColor(targetScheme.onSurface, "m3_onSurface"),
+        onSurfaceVariant = animateThemeColor(targetScheme.onSurfaceVariant, "m3_onSurfaceVariant"),
+        outline = animateThemeColor(targetScheme.outline, "m3_outline"),
+        outlineVariant = animateThemeColor(targetScheme.outlineVariant, "m3_outlineVariant")
+    )
+
     MaterialTheme(
-        colorScheme = colorScheme,
+        colorScheme = animatedScheme,
         typography = EchoGramTypography,
         content = content
     )

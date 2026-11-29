@@ -106,7 +106,7 @@ fun SearchScreen(
             }
         }
     }
-    val displayed = remember(filtered) { filtered.take(200) }
+    val displayed = remember(filtered) { filtered.distinctBy { it.trackId }.take(200) }
 
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Spacer(Modifier.height(16.dp))
@@ -191,7 +191,7 @@ fun SearchScreen(
 
         AnimatedContent(
             targetState = searchViewKey,
-            transitionSpec = { BubbleMotion.bubbleContentTransform() },
+            transitionSpec = { BubbleMotion.quickCrossfade() },
             modifier = Modifier.weight(1f),
             label = "search_state"
         ) { stateKey ->

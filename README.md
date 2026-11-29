@@ -34,10 +34,10 @@ Get the latest signed Release APK from [GitHub Releases](https://github.com/Meow
 
 | Architecture | Package | Best For |
 | --- | --- | --- |
-| **`arm64-v8a`** *(Recommended)* | [`EchoGram-v2.1.4-arm64-v8a-release.apk`](https://github.com/Meowt3/EchoGram/releases/latest/download/EchoGram-v2.1.4-arm64-v8a-release.apk) | Modern 64-bit Android smartphones (smallest size) |
-| **`armeabi-v7a`** | [`EchoGram-v2.1.4-armeabi-v7a-release.apk`](https://github.com/Meowt3/EchoGram/releases/latest/download/EchoGram-v2.1.4-armeabi-v7a-release.apk) | Older 32-bit Android phones & Android TV boxes |
-| **`x86_64`** | [`EchoGram-v2.1.4-x86_64-release.apk`](https://github.com/Meowt3/EchoGram/releases/latest/download/EchoGram-v2.1.4-x86_64-release.apk) | Emulators, Chromebooks, WSA & x86_64 tablets |
-| **Universal** | [`EchoGram-v2.1.4-universal-release.apk`](https://github.com/Meowt3/EchoGram/releases/latest/download/EchoGram-v2.1.4-universal-release.apk) | Any Android 8.0+ device (if unsure) |
+| **`arm64-v8a`** *(Recommended)* | [`EchoGram-v2.2.0-arm64-v8a-release.apk`](https://github.com/Meowt3/EchoGram/releases/latest/download/EchoGram-v2.2.0-arm64-v8a-release.apk) | Modern 64-bit Android smartphones (smallest size) |
+| **`armeabi-v7a`** | [`EchoGram-v2.2.0-armeabi-v7a-release.apk`](https://github.com/Meowt3/EchoGram/releases/latest/download/EchoGram-v2.2.0-armeabi-v7a-release.apk) | Older 32-bit Android phones & Android TV boxes |
+| **`x86_64`** | [`EchoGram-v2.2.0-x86_64-release.apk`](https://github.com/Meowt3/EchoGram/releases/latest/download/EchoGram-v2.2.0-x86_64-release.apk) | Emulators, Chromebooks, WSA & x86_64 tablets |
+| **Universal** | [`EchoGram-v2.2.0-universal-release.apk`](https://github.com/Meowt3/EchoGram/releases/latest/download/EchoGram-v2.2.0-universal-release.apk) | Any Android 8.0+ device (if unsure) |
 
 ### Quick Start
 
@@ -47,7 +47,7 @@ Get the latest signed Release APK from [GitHub Releases](https://github.com/Meow
 
 ## Features
 
-- **Material 3 Streaming Interface**: Dynamic color extraction from audiobook cover art (`Palette`), Light / Dark / System themes, 7 live progress bar animations (*Wave, Glow, Segments, Equalizer, Comet, Dots, Classic*), 5 selectable launcher icons, and a home-screen mini-player widget.
+- **Material 3 Streaming Interface**: Smoothly animated dynamic color extraction from audiobook cover art (`Palette`), pill-to-fullscreen Material 3 container transform player expansion, Shared-Axis X navigation & GPU-drawn sliding pill indicators, Light / Dark / System themes, 7 live progress bar animations (*Wave, Glow, Segments, Equalizer, Comet, Dots, Classic*), 5 selectable launcher icons, and a cold-start background-capable home-screen mini-player widget.
 - **Smart Discovery & Library**: Personalized Home mixes and auto-playlists, automatic category discovery (by hashtags, metadata, themes, and duration), multi-part book series grouping, favorites, custom playlists, listening statistics, and full-text search across your library.
 - **Native Telegram Integration (TDLib)**: Full MTProto client supporting main & archived chats, built-in Telegram chat viewer with messaging and bot commands, pre-login proxy management (`tg://proxy`, `t.me/proxy`, `tg://socks`), and zero-setup cloud sync of progress, playlists, and bookmarks via Telegram **Saved Messages** (plus local JSON backup).
 - **Progressive Streaming & Offline Mode**: Custom Media3 `BaseDataSource` streams audio chunks directly from Telegram with instant seek and automatic stall recovery. Download any audiobook for offline playback with full cache controls.

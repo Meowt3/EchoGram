@@ -380,6 +380,7 @@ class TelegramRepository(private val context: Context) {
                         _isAuthBusy.value = false
                         isClosingClient = false
                         pendingPhoneAfterClose = null
+                        pendingQrAfterClose = false
                         _authError.value = null
                         authPrefs.edit().putBoolean(KEY_WAS_AUTHORIZED, true).apply()
                         val cachedName = authPrefs.getString(KEY_CACHED_USER_NAME, "").orEmpty().ifBlank { "Telegram" }
@@ -413,6 +414,7 @@ class TelegramRepository(private val context: Context) {
                             createClient()
                         } else {
                             pendingPhoneAfterClose = null
+                            pendingQrAfterClose = false
                             _authState.value = if (apiId > 0 && apiHash.isNotBlank()) {
                                 TelegramAuthState.WaitingPhoneNumber
                             } else {
@@ -517,10 +519,14 @@ class TelegramRepository(private val context: Context) {
         _authError.value = null
         _isAuthBusy.value = false
         pendingPhoneAfterClose = null
+        pendingQrAfterClose = false
         val tdState = currentTdAuthState
         if (tdState is TdApi.AuthorizationStateWaitCode ||
             tdState is TdApi.AuthorizationStateWaitPassword ||
-            tdState is TdApi.AuthorizationStateWaitOtherDeviceConfirmation
+            tdState is TdApi.AuthorizationStateWaitOtherDeviceConfirmation ||
+            tdState is TdApi.AuthorizationStateWaitEmailAddress ||
+            tdState is TdApi.AuthorizationStateWaitEmailCode ||
+            tdState is TdApi.AuthorizationStateWaitRegistration
         ) {
             reinitAfterClose = true
             isClosingClient = true
@@ -528,6 +534,7 @@ class TelegramRepository(private val context: Context) {
             client?.send(TdApi.LogOut()) { res ->
                 if (res is TdApi.Error) {
                     isClosingClient = false
+                    reinitAfterClose = false
                 }
             }
         } else {
@@ -586,6 +593,7 @@ class TelegramRepository(private val context: Context) {
     fun logout() {
         _authError.value = null
         pendingPhoneAfterClose = null
+        pendingQrAfterClose = false
         reinitAfterClose = true
         isClosingClient = true
         authPrefs.edit()
@@ -621,52 +629,55 @@ class TelegramRepository(private val context: Context) {
         }
         if (allChatIds.isEmpty()) return@withContext emptyList()
 
-        val result = ArrayList<TelegramChannel>(allChatIds.size)
-        for (chatId in allChatIds) {
-            val chat = withTimeoutOrNull(8_000L) {
-                sendSuspend(TdApi.GetChat(chatId))
-            } as? TdApi.Chat ?: continue
-            val item = when (val type = chat.type) {
-                is TdApi.ChatTypeSupergroup -> {
-                    val sg = withTimeoutOrNull(8_000L) {
-                        sendSuspend(TdApi.GetSupergroup(type.supergroupId))
-                    } as? TdApi.Supergroup
-                    val username = sg?.usernames?.activeUsernames?.firstOrNull() ?: ""
-                    TelegramChannel(
-                        channelId = chat.id.toString(),
-                        title = chat.title,
-                        username = username,
-                        sourceType = if (type.isChannel) SourceType.CHANNEL else SourceType.GROUP
-                    )
+        val gate = Semaphore(10)
+        coroutineScope {
+            val deferreds = allChatIds.map { chatId ->
+                async {
+                    gate.withPermit {
+                        val chat = withTimeoutOrNull(8_000L) {
+                            sendSuspend(TdApi.GetChat(chatId))
+                        } as? TdApi.Chat ?: return@withPermit null
+                        when (val type = chat.type) {
+                            is TdApi.ChatTypeSupergroup -> {
+                                val sg = withTimeoutOrNull(8_000L) {
+                                    sendSuspend(TdApi.GetSupergroup(type.supergroupId))
+                                } as? TdApi.Supergroup
+                                val username = sg?.usernames?.activeUsernames?.firstOrNull() ?: ""
+                                TelegramChannel(
+                                    channelId = chat.id.toString(),
+                                    title = chat.title,
+                                    username = username,
+                                    sourceType = if (type.isChannel) SourceType.CHANNEL else SourceType.GROUP
+                                )
+                            }
+                            is TdApi.ChatTypeBasicGroup -> {
+                                TelegramChannel(
+                                    channelId = chat.id.toString(),
+                                    title = chat.title,
+                                    username = "",
+                                    sourceType = SourceType.GROUP
+                                )
+                            }
+                            is TdApi.ChatTypePrivate -> {
+                                val user = withTimeoutOrNull(8_000L) {
+                                    sendSuspend(TdApi.GetUser(type.userId))
+                                } as? TdApi.User
+                                val username = user?.usernames?.activeUsernames?.firstOrNull() ?: ""
+                                val isBot = user?.type is TdApi.UserTypeBot
+                                TelegramChannel(
+                                    channelId = chat.id.toString(),
+                                    title = chat.title,
+                                    username = username,
+                                    sourceType = if (isBot) SourceType.BOT else SourceType.USER
+                                )
+                            }
+                            else -> null
+                        }
+                    }
                 }
-                is TdApi.ChatTypeBasicGroup -> {
-                    TelegramChannel(
-                        channelId = chat.id.toString(),
-                        title = chat.title,
-                        username = "",
-                        sourceType = SourceType.GROUP
-                    )
-                }
-                is TdApi.ChatTypePrivate -> {
-                    val user = withTimeoutOrNull(8_000L) {
-                        sendSuspend(TdApi.GetUser(type.userId))
-                    } as? TdApi.User
-                    val username = user?.usernames?.activeUsernames?.firstOrNull() ?: ""
-                    val isBot = user?.type is TdApi.UserTypeBot
-                    TelegramChannel(
-                        channelId = chat.id.toString(),
-                        title = chat.title,
-                        username = username,
-                        sourceType = if (isBot) SourceType.BOT else SourceType.USER
-                    )
-                }
-                else -> null
             }
-            if (item != null) {
-                result.add(item)
-            }
+            deferreds.mapNotNull { it.await() }
         }
-        result
     }
 
     /**
@@ -1553,6 +1564,11 @@ class TelegramRepository(private val context: Context) {
 
                 // Fast path: requested byte is already flushed on disk
                 if (isOffsetReadable(currentFile, offset)) {
+                    if (promotedStreamFileIds.add(effectiveFileId) && !currentFile.local.isDownloadingCompleted) {
+                        val resumeOffset = (currentFile.local.downloadOffset + currentFile.local.downloadedPrefixSize)
+                            .coerceAtLeast(0L)
+                        sendRaw(TdApi.DownloadFile(effectiveFileId, 32, resumeOffset, 0L, false))
+                    }
                     val availNow = availableBytesAt(currentFile, offset)
                     if (availNow > 0L) {
                         val directRead = readLocalSlice(
@@ -1892,7 +1908,7 @@ class TelegramRepository(private val context: Context) {
     }
 
     fun getCachedCoverPathIfAny(trackId: String): String? =
-        cachedCoverIndex[sanitizeTrackKey(trackId)]
+        cachedCoverIndex[sanitizeTrackKey(trackId)] ?: findCachedCoverFile(trackId)?.absolutePath
 
     private fun sanitizeTrackKey(raw: String): String =
         sanitizeKeyRegex.replace(raw, "_").take(120).ifBlank { "track" }

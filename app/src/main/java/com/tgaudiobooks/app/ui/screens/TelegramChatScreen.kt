@@ -99,8 +99,10 @@ fun TelegramChatScreen(
     val listState = rememberLazyListState()
     var composerText by remember(target.channelId) { mutableStateOf("") }
     var didInitialScroll by remember(target.channelId, target.focusMessageId) { mutableStateOf(false) }
+    var prevFirstMessageId by remember(target.channelId) { mutableStateOf(0L) }
     var prevLastMessageId by remember(target.channelId) { mutableStateOf(0L) }
     var prevCount by remember(target.channelId) { mutableIntStateOf(0) }
+    var prevHasMoreOlder by remember(target.channelId) { mutableStateOf(state.hasMoreOlder) }
 
     BackHandler(onBack = onClose)
 
@@ -120,13 +122,20 @@ fun TelegramChatScreen(
         TelegramDeepLinks.buildChannelLinks(ch, fallbackTrack)
     }
 
-    LaunchedEffect(state.messages.size, state.messages.lastOrNull()?.messageId, state.isLoading) {
+    LaunchedEffect(
+        state.messages.size,
+        state.messages.firstOrNull()?.messageId,
+        state.messages.lastOrNull()?.messageId,
+        state.hasMoreOlder,
+        state.isLoading
+    ) {
         val msgs = state.messages
         if (msgs.isEmpty()) return@LaunchedEffect
+        val firstMsg = msgs.first()
         val lastMsg = msgs.last()
+        val headerOffset = if (state.hasMoreOlder) 1 else 0
         if (!didInitialScroll) {
             didInitialScroll = true
-            val headerOffset = if (state.hasMoreOlder) 1 else 0
             val focusIdx = if (target.focusMessageId > 0L) {
                 msgs.indexOfFirst { it.messageId == target.focusMessageId }
             } else {
@@ -138,12 +147,26 @@ fun TelegramChatScreen(
                 (msgs.lastIndex + headerOffset).coerceAtLeast(0)
             }
             listState.scrollToItem(scrollIndex)
+        } else if (
+            msgs.size > prevCount &&
+            lastMsg.messageId == prevLastMessageId &&
+            prevFirstMessageId != 0L &&
+            firstMsg.messageId != prevFirstMessageId
+        ) {
+            val addedCount = msgs.indexOfFirst { it.messageId == prevFirstMessageId }
+            if (addedCount > 0) {
+                val prevHeaderOffset = if (prevHasMoreOlder) 1 else 0
+                val anchoredIndex = (listState.firstVisibleItemIndex - prevHeaderOffset + addedCount + headerOffset)
+                    .coerceIn(0, (msgs.lastIndex + headerOffset).coerceAtLeast(0))
+                listState.scrollToItem(anchoredIndex, listState.firstVisibleItemScrollOffset)
+            }
         } else if (msgs.size > prevCount && lastMsg.messageId != prevLastMessageId && prevLastMessageId != 0L) {
-            val headerOffset = if (state.hasMoreOlder) 1 else 0
             listState.animateScrollToItem((msgs.lastIndex + headerOffset).coerceAtLeast(0))
         }
+        prevFirstMessageId = firstMsg.messageId
         prevLastMessageId = lastMsg.messageId
         prevCount = msgs.size
+        prevHasMoreOlder = state.hasMoreOlder
     }
 
     Surface(

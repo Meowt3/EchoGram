@@ -1,13 +1,13 @@
 package com.tgaudiobooks.app.ui.screens
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import com.tgaudiobooks.app.ui.components.BubbleMotion
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -53,6 +53,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -119,6 +120,19 @@ fun LibraryScreen(
     var newPlaylistName by remember { mutableStateOf("") }
     var newPlaylistDesc by remember { mutableStateOf("") }
 
+    var lastOpenedChannel by remember { mutableStateOf<TelegramChannel?>(null) }
+    var lastOpenedPlaylist by remember { mutableStateOf<UserPlaylist?>(null) }
+    LaunchedEffect(openedChannel) {
+        if (openedChannel != null) {
+            lastOpenedChannel = openedChannel
+        }
+    }
+    LaunchedEffect(openedPlaylist) {
+        if (openedPlaylist != null) {
+            lastOpenedPlaylist = openedPlaylist
+        }
+    }
+
     val screenKey = when {
         openedChannel != null -> "channel:${openedChannel.channelId}"
         openedPlaylist != null -> "playlist:${openedPlaylist.id}"
@@ -126,21 +140,49 @@ fun LibraryScreen(
         else -> "hub"
     }
 
+    fun libraryDepth(key: String): Int = when {
+        key.startsWith("channel:") || key.startsWith("playlist:") -> 2
+        key.startsWith("section:") -> 1
+        else -> 0
+    }
+
     AnimatedContent(
         targetState = screenKey,
-        transitionSpec = { BubbleMotion.bubbleContentTransform() },
+        transitionSpec = {
+            BubbleMotion.sharedAxisX(forward = libraryDepth(targetState) >= libraryDepth(initialState))
+        },
         label = "library_nav"
     ) { state ->
-        if (state.startsWith("channel:") && openedChannel != null) {
-            val allChannelTracks = tracksByChannel[openedChannel.channelId].orEmpty()
+        val channelForState = remember(state, selectedChannels, lastOpenedChannel) {
+            if (state.startsWith("channel:")) {
+                val chId = state.removePrefix("channel:")
+                selectedChannels.firstOrNull { it.channelId == chId } ?: lastOpenedChannel
+            } else null
+        }
+        val playlistForState = remember(state, playlists, lastOpenedPlaylist) {
+            if (state.startsWith("playlist:")) {
+                val plId = state.removePrefix("playlist:")
+                playlists.firstOrNull { it.id == plId } ?: lastOpenedPlaylist
+            } else null
+        }
+        val sectionForState = remember(state) {
+            if (state.startsWith("section:")) {
+                val name = state.removePrefix("section:")
+                LibrarySubTab.entries.firstOrNull { it.name == name }
+            } else null
+        }
+
+        if (state.startsWith("channel:") && channelForState != null) {
+            val allChannelTracks = tracksByChannel[channelForState.channelId].orEmpty()
             val tracks = remember(allChannelTracks, channelTrackSearch) {
                 val q = channelTrackSearch.trim().lowercase()
-                if (q.isEmpty()) allChannelTracks
+                val base = if (q.isEmpty()) allChannelTracks
                 else allChannelTracks.filter {
                     it.title.lowercase().contains(q) ||
                         it.author.lowercase().contains(q) ||
                         it.description.lowercase().contains(q)
                 }
+                base.distinctBy { it.trackId }
             }
             Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
                 Surface(
@@ -161,7 +203,7 @@ fun LibraryScreen(
                                     .background(MaterialTheme.colorScheme.primaryContainer)
                             ) {
                                 Icon(
-                                    imageVector = sourceTypeIcon(openedChannel.sourceType),
+                                    imageVector = sourceTypeIcon(channelForState.sourceType),
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
@@ -169,13 +211,13 @@ fun LibraryScreen(
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = openedChannel.sourceType.label,
+                                    text = channelForState.sourceType.label,
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.primary
                                 )
                                 Text(
                                     text = buildString {
-                                        if (openedChannel.username.isNotBlank()) append("@${openedChannel.username} · ")
+                                        if (channelForState.username.isNotBlank()) append("@${channelForState.username} · ")
                                         append("${allChannelTracks.size} аудио")
                                     },
                                     style = MaterialTheme.typography.bodyMedium,
@@ -201,7 +243,7 @@ fun LibraryScreen(
                                 }
                             }
                             FilledTonalButton(
-                                onClick = { onOpenTelegramChat(openedChannel) },
+                                onClick = { onOpenTelegramChat(channelForState) },
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
@@ -253,18 +295,19 @@ fun LibraryScreen(
             return@AnimatedContent
         }
 
-        if (state.startsWith("playlist:") && openedPlaylist != null) {
-            val filteredItems = remember(openedPlaylist.items, playlistTrackSearch) {
+        if (state.startsWith("playlist:") && playlistForState != null) {
+            val filteredItems = remember(playlistForState.items, playlistTrackSearch) {
                 val q = playlistTrackSearch.trim().lowercase()
-                if (q.isEmpty()) {
-                    openedPlaylist.items
+                val base = if (q.isEmpty()) {
+                    playlistForState.items
                 } else {
-                    openedPlaylist.items.filter {
+                    playlistForState.items.filter {
                         it.title.lowercase().contains(q) ||
                             it.author.lowercase().contains(q) ||
                             it.channelTitle.lowercase().contains(q)
                     }
                 }
+                base.distinctBy { it.trackId }
             }
 
             Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -278,21 +321,21 @@ fun LibraryScreen(
                         modifier = Modifier.padding(14.dp)
                     ) {
                         CoverArtworkBox(
-                            coverPath = openedPlaylist.items.firstOrNull()?.coverPath,
-                            contentDescription = openedPlaylist.name,
+                            coverPath = playlistForState.items.firstOrNull()?.coverPath,
+                            contentDescription = playlistForState.name,
                             size = 54.dp,
                             cornerRadius = 14.dp
                         )
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "${openedPlaylist.items.size} аудио",
+                                text = "${playlistForState.items.size} аудио",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary
                             )
-                            if (openedPlaylist.description.isNotBlank()) {
+                            if (playlistForState.description.isNotBlank()) {
                                 Text(
-                                    text = openedPlaylist.description,
+                                    text = playlistForState.description,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 2,
@@ -300,9 +343,9 @@ fun LibraryScreen(
                                 )
                             }
                         }
-                        if (openedPlaylist.items.isNotEmpty()) {
+                        if (playlistForState.items.isNotEmpty()) {
                             Button(
-                                onClick = { onPlayTrack(openedPlaylist.items.first(), openedPlaylist.items) },
+                                onClick = { onPlayTrack(playlistForState.items.first(), playlistForState.items) },
                                 shape = RoundedCornerShape(14.dp)
                             ) {
                                 Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -326,7 +369,7 @@ fun LibraryScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = if (openedPlaylist.items.isEmpty()) {
+                            text = if (playlistForState.items.isEmpty()) {
                                 "Плейлист пока пуст. Добавляйте аудио через кнопку «+» у любого трека."
                             } else {
                                 "По вашему запросу ничего не найдено."
@@ -357,13 +400,13 @@ fun LibraryScreen(
                                         isCompleted = track.trackId in completedIds,
                                         isOffline = track.trackId in offlineIds,
                                         downloadProgress = downloadingProgress[track.trackId],
-                                        onClick = { onPlayTrack(track, openedPlaylist.items) },
+                                        onClick = { onPlayTrack(track, playlistForState.items) },
                                         onToggleFavorite = { onToggleFavorite(track) },
                                         onAddToPlaylist = { onAddToPlaylist(track) },
                                         onRequestCover = onRequestCover
                                     )
                                 }
-                                IconButton(onClick = { onRemoveFromPlaylist(openedPlaylist.id, track.trackId) }) {
+                                IconButton(onClick = { onRemoveFromPlaylist(playlistForState.id, track.trackId) }) {
                                     Icon(
                                         imageVector = Icons.Default.Delete,
                                         contentDescription = "Убрать из плейлиста",
@@ -378,7 +421,7 @@ fun LibraryScreen(
             return@AnimatedContent
         }
 
-        if (state == "hub" || activeSection == null) {
+        if (state == "hub" || sectionForState == null) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(16.dp),
@@ -486,17 +529,18 @@ fun LibraryScreen(
             return@AnimatedContent
         }
 
-        when (activeSection) {
+        when (sectionForState) {
             LibrarySubTab.FAVORITES -> {
                 var favQuery by remember { mutableStateOf("") }
                 val filtered = remember(favorites, favQuery) {
                     val q = favQuery.trim().lowercase()
-                    if (q.isEmpty()) favorites
+                    val base = if (q.isEmpty()) favorites
                     else favorites.filter {
                         it.title.lowercase().contains(q) ||
                             it.author.lowercase().contains(q) ||
                             it.channelTitle.lowercase().contains(q)
                     }
+                    base.distinctBy { it.trackId }
                 }
                 Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
                     M3SearchBar(
@@ -851,12 +895,13 @@ fun LibraryScreen(
                 var dlQuery by remember { mutableStateOf("") }
                 val filtered = remember(offlineTracks, dlQuery) {
                     val q = dlQuery.trim().lowercase()
-                    if (q.isEmpty()) offlineTracks
+                    val base = if (q.isEmpty()) offlineTracks
                     else offlineTracks.filter {
                         it.title.lowercase().contains(q) ||
                             it.author.lowercase().contains(q) ||
                             it.channelTitle.lowercase().contains(q)
                     }
+                    base.distinctBy { it.trackId }
                 }
                 Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
                     Row(
@@ -1058,7 +1103,13 @@ fun LibraryScreen(
                                             strokeCap = StrokeCap.Round,
                                             modifier = Modifier.fillMaxWidth().height(4.dp)
                                         )
-                                        if (isExpanded) {
+                                        AnimatedVisibility(
+                                            visible = isExpanded,
+                                            enter = expandVertically(tween(240, easing = BubbleMotion.EmphasizedDecelerate)) +
+                                                fadeIn(tween(180)),
+                                            exit = shrinkVertically(tween(180, easing = BubbleMotion.EmphasizedAccelerate)) +
+                                                fadeOut(tween(130))
+                                        ) {
                                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 group.tracks.forEach { track ->
                                                     AndroidTrackRow(

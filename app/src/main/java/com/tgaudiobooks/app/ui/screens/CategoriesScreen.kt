@@ -152,7 +152,7 @@ fun CategoriesScreen(
 
     AnimatedContent(
         targetState = openedCategoryId != null,
-        transitionSpec = { BubbleMotion.bubbleContentTransform() },
+        transitionSpec = { BubbleMotion.sharedAxisX(forward = targetState) },
         label = "categories_nav"
     ) { isDetailOpen ->
         val visibleCategory = openedCategory ?: lastOpenedCategory
@@ -468,8 +468,8 @@ fun CategoriesScreen(
 
                                 AnimatedVisibility(
                                     visible = isDurationExpanded || normalizedQuery.isNotEmpty(),
-                                    enter = expandVertically(tween(200)) + fadeIn(tween(180)),
-                                    exit = shrinkVertically(tween(160)) + fadeOut(tween(120))
+                                    enter = expandVertically(tween(260, easing = BubbleMotion.EmphasizedDecelerate)) + fadeIn(tween(200)),
+                                    exit = shrinkVertically(tween(190, easing = BubbleMotion.EmphasizedAccelerate)) + fadeOut(tween(140))
                                 ) {
                                     Column(
                                         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -732,7 +732,7 @@ private fun CategoryDetailView(
                     track.description.lowercase().contains(q)
             }
             matchesTag && matchesQuery
-        }
+        }.distinctBy { it.trackId }
     }
 
     LazyColumn(

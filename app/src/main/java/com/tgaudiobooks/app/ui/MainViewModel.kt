@@ -11,6 +11,7 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
 import com.tgaudiobooks.app.data.model.AudioBookmark
 import com.tgaudiobooks.app.data.model.AudioChapter
@@ -52,6 +53,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -63,6 +65,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -82,6 +85,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     @OptIn(ExperimentalCoroutinesApi::class)
     private val persistScope = CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
 
+    private var mediaControllerFuture: ListenableFuture<MediaController>? = null
+    private var isConnectingController: Boolean = false
     private var mediaController: MediaController? = null
     private var pendingPlayAction: (() -> Unit)? = null
     private var sleepJob: Job? = null
@@ -120,6 +125,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var lastMixesBuildMs: Long = prefs.getLong(PREF_LAST_MIXES_BUILD_MS, 0L)
     @Volatile
     private var lastMixesChannelSig: String = prefs.getString(PREF_MIXES_CHANNEL_SIG, "") ?: ""
+    @Volatile
+    private var lastMixesCatalogSig: String = prefs.getString(PREF_MIXES_CATALOG_SIG, "") ?: ""
     @Volatile
     private var lockedMixSnapshots: List<LockedMixSnapshot> = loadLockedMixSnapshots()
     @Volatile
@@ -323,13 +330,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val historyDigest: HistoryDigest,
         val dislikedCount: Int
     )
+    private data class MixLockCommit(
+        val snapshots: List<LockedMixSnapshot>,
+        val builtAtMs: Long,
+        val channelSig: String,
+        val catalogSig: String
+    )
     private data class SyncResultBundle(
         val mixes: List<MixCollection>,
         val autoPlaylists: List<MixCollection>,
         val seriesGroups: List<BookSeriesGroup>,
         val categories: List<DiscoveredCategory>?,
         val tasteClusters: List<String>?,
-        val commitData: Triple<List<LockedMixSnapshot>, Long, String>?
+        val commitData: MixLockCommit?
     )
 
     private val historyDigest = _playHistory
@@ -396,14 +409,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val loadedDisliked = loadDislikedIds()
             val loadedDailyStats = loadDailyStats()
 
-            if (_favorites.value.isEmpty() && loadedFavs.isNotEmpty()) _favorites.value = loadedFavs
-            if (_playlists.value.isEmpty() && loadedPlaylists.isNotEmpty()) _playlists.value = loadedPlaylists
-            if (_playHistory.value.isEmpty() && loadedHistory.isNotEmpty()) _playHistory.value = loadedHistory
-            if (_tracklist.value.isEmpty() && loadedTracklist.isNotEmpty()) _tracklist.value = loadedTracklist
-            if (_bookmarks.value.isEmpty() && loadedBookmarks.isNotEmpty()) _bookmarks.value = loadedBookmarks
-            if (_completedTrackIds.value.isEmpty() && loadedCompleted.isNotEmpty()) _completedTrackIds.value = loadedCompleted
-            if (_dislikedIds.value.isEmpty() && loadedDisliked.isNotEmpty()) _dislikedIds.value = loadedDisliked
-            if (_dailyStats.value.isEmpty() && loadedDailyStats.isNotEmpty()) _dailyStats.value = loadedDailyStats
+            if (loadedFavs.isNotEmpty()) {
+                _favorites.update { cur -> (cur + loadedFavs).distinctBy { it.trackId } }
+            }
+            if (loadedPlaylists.isNotEmpty()) {
+                _playlists.update { cur -> (cur + loadedPlaylists).distinctBy { it.id } }
+            }
+            if (loadedHistory.isNotEmpty()) {
+                _playHistory.update { cur -> (cur + loadedHistory).distinctBy { it.trackId } }
+            }
+            if (loadedTracklist.isNotEmpty()) {
+                _tracklist.update { cur -> (cur + loadedTracklist).distinctBy { it.trackId } }
+            }
+            if (loadedBookmarks.isNotEmpty()) {
+                _bookmarks.update { cur -> (cur + loadedBookmarks).distinctBy { it.bookmarkId } }
+            }
+            if (loadedCompleted.isNotEmpty()) {
+                _completedTrackIds.update { cur -> cur + loadedCompleted }
+            }
+            if (loadedDisliked.isNotEmpty()) {
+                _dislikedIds.update { cur -> cur + loadedDisliked }
+            }
+            if (loadedDailyStats.isNotEmpty()) {
+                _dailyStats.update { cur ->
+                    if (cur.isEmpty()) loadedDailyStats
+                    else loadedDailyStats + cur.mapValues { (k, v) -> maxOf(v, loadedDailyStats[k] ?: 0L) }
+                }
+            }
         }
 
         _currentTrack.value?.let { cur ->
@@ -426,16 +458,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 allTracks,
                 _isLoadingChannels,
                 _isLoadingTracks,
-                _completedTrackIds,
+                combine(_completedTrackIds, _dislikedIds) { comp, dis -> comp to dis },
                 historyDigest
-            ) { tracks, loadingCh, loadingTr, completed, hDigest ->
+            ) { tracks, loadingCh, loadingTr, (completed, disliked), hDigest ->
                 CatalogSyncKey(
                     fingerprint = computeCatalogFingerprint(tracks),
                     loadingChannels = loadingCh,
                     loadingTracks = loadingTr,
                     completed = completed,
                     historyDigest = hDigest,
-                    dislikedCount = _dislikedIds.value.size
+                    dislikedCount = disliked.size
                 )
             }
                 .distinctUntilChanged()
@@ -466,14 +498,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun hydrateMixSnapshots(
         snapshots: List<LockedMixSnapshot>,
-        tracks: List<AudioTrack>
+        tracks: List<AudioTrack>,
+        dislikedIds: Set<String>
     ): Pair<List<MixCollection>, List<MixCollection>> {
         if (snapshots.isEmpty() || tracks.isEmpty()) return emptyList<MixCollection>() to emptyList()
         val byId = tracks.associateBy { it.trackId }
         val mixesOut = ArrayList<MixCollection>()
         val autoOut = ArrayList<MixCollection>()
         for (snap in snapshots) {
-            val resolved = snap.trackIds.mapNotNull { tid -> byId[tid]?.let { applyCachedCover(it) } }
+            val resolved = snap.trackIds
+                .asSequence()
+                .filter { it !in dislikedIds }
+                .mapNotNull { tid -> byId[tid]?.let { applyCachedCover(it) } }
+                .toList()
             if (resolved.isEmpty()) continue
             val collection = MixCollection(
                 id = snap.id,
@@ -530,14 +567,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val now = System.currentTimeMillis()
                 val cachedSnapshots = lockedMixSnapshots
                 val ageMs = now - lastMixesBuildMs
+                val catalogMatches = lastMixesCatalogSig.isNotEmpty() && lastMixesCatalogSig == tracksFp
                 val isLocked24h = !forceRebuild &&
                     cachedSnapshots.isNotEmpty() &&
                     lastMixesBuildMs > 0L &&
                     ageMs in 0L until MIX_REFRESH_INTERVAL_MS &&
-                    lastMixesChannelSig == channelSig
+                    lastMixesChannelSig == channelSig &&
+                    (loading || catalogMatches)
 
                 if (isLocked24h) {
-                    val (hydratedMixes, hydratedAuto) = hydrateMixSnapshots(cachedSnapshots, tracks)
+                    val (hydratedMixes, hydratedAuto) = hydrateMixSnapshots(cachedSnapshots, tracks, disliked)
                     if (hydratedMixes.isNotEmpty() || hydratedAuto.isNotEmpty()) {
                         return@withContext SyncResultBundle(
                             mixes = hydratedMixes,
@@ -551,7 +590,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 if (!forceRebuild && loading && cachedSnapshots.isNotEmpty() && lastMixesChannelSig == channelSig) {
-                    val (oldMixes, oldAuto) = hydrateMixSnapshots(cachedSnapshots, tracks)
+                    val (oldMixes, oldAuto) = hydrateMixSnapshots(cachedSnapshots, tracks, disliked)
                     if (oldMixes.isNotEmpty() || oldAuto.isNotEmpty()) {
                         return@withContext SyncResultBundle(
                             mixes = oldMixes,
@@ -588,7 +627,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             trackIds = coll.tracks.map { it.trackId }
                         )
                     }
-                    Triple(snapshots, now, channelSig)
+                    MixLockCommit(snapshots, now, channelSig, tracksFp)
                 } else {
                     null
                 }
@@ -596,7 +635,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 SyncResultBundle(
                     mixes = built.mixes,
                     autoPlaylists = built.autoPlaylists,
-                    seriesGroups = built.seriesGroups,
+                    seriesGroups = nextSeries,
                     categories = nextCategories,
                     tasteClusters = built.tasteClusters,
                     commitData = commitData
@@ -630,11 +669,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 prefetchInitialCovers(leadCoverCandidates)
             }
 
-            result.commitData?.let { (snapshots, committedAtMs, committedSig) ->
-                lockedMixSnapshots = snapshots
-                lastMixesBuildMs = committedAtMs
-                lastMixesChannelSig = committedSig
-                saveLockedMixSnapshots(snapshots, committedAtMs, committedSig)
+            result.commitData?.let { commit ->
+                lockedMixSnapshots = commit.snapshots
+                lastMixesBuildMs = commit.builtAtMs
+                lastMixesChannelSig = commit.channelSig
+                lastMixesCatalogSig = commit.catalogSig
+                saveLockedMixSnapshots(commit.snapshots, commit.builtAtMs, commit.channelSig, commit.catalogSig)
             }
         }
     }
@@ -705,11 +745,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         lockedMixSnapshots = emptyList()
         lastMixesBuildMs = 0L
         lastMixesChannelSig = ""
+        lastMixesCatalogSig = ""
         prefs.edit()
             .remove("selected_channel_ids")
             .remove(PREF_LOCKED_MIXES_JSON)
             .remove(PREF_LAST_MIXES_BUILD_MS)
             .remove(PREF_MIXES_CHANNEL_SIG)
+            .remove(PREF_MIXES_CATALOG_SIG)
             .apply()
     }
 
@@ -719,6 +761,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun connectMediaController() {
+        if (isConnectingController || mediaController != null) return
+        isConnectingController = true
         val ctx = getApplication<Application>()
         val token = SessionToken(ctx, ComponentName(ctx, AudiobookPlayerService::class.java))
         val future = MediaController.Builder(ctx, token)
@@ -726,13 +770,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 override fun onDisconnected(controller: MediaController) {
                     if (mediaController === controller) {
                         mediaController = null
+                        mediaControllerFuture = null
+                        isConnectingController = false
                         _isPlaying.value = false
                         _isBufferingTrack.value = false
                     }
                 }
             })
             .buildAsync()
+        mediaControllerFuture = future
         future.addListener({
+            isConnectingController = false
             runCatching { future.get() }.onSuccess { controller ->
                 mediaController = controller.apply {
                     addListener(object : Player.Listener {
@@ -908,6 +956,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     pendingPlayAction = null
                     action.invoke()
                 }
+            }.onFailure {
+                mediaControllerFuture = null
             }
         }, MoreExecutors.directExecutor())
     }
@@ -944,7 +994,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             _durationMs.value = dur
                         }
                         val active = _currentTrack.value
-                        if (active != null && dur > 30_000L && pos >= (dur * 0.92).toLong()) {
+                        if (mc.isPlaying && active != null && dur > 30_000L && pos >= (dur * 0.92).toLong()) {
                             if (active.trackId !in _completedTrackIds.value) {
                                 markTrackCompleted(active.trackId, manual = false)
                             }
@@ -1583,6 +1633,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun importBackupJson(jsonText: String) {
         val ok = applyBackupSnapshotJson(jsonText, mergeWithLocal = false)
+        if (ok && mediaController?.isPlaying == true) {
+            mediaController?.pause()
+            _isPlaying.value = false
+        }
         _cloudSyncState.value = if (ok) {
             _cloudSyncState.value.copy(
                 statusMessage = "Импортировано из локального JSON",
@@ -1639,14 +1693,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleChannelSource(channel: TelegramChannel) {
-        val next = _channels.value.map {
-            if (it.channelId == channel.channelId) it.copy(isSelected = !it.isSelected) else it
+        var updatedChannel: TelegramChannel? = null
+        var selectedIds: Set<String> = emptySet()
+        _channels.update { list ->
+            val next = list.map {
+                if (it.channelId == channel.channelId) it.copy(isSelected = !it.isSelected) else it
+            }
+            updatedChannel = next.firstOrNull { it.channelId == channel.channelId }
+            selectedIds = next.filter { it.isSelected }.map { it.channelId }.toSet()
+            next
         }
-        _channels.value = next
-        val selectedIds = next.filter { it.isSelected }.map { it.channelId }.toSet()
+        val updated = updatedChannel ?: return
         prefs.edit().putStringSet("selected_channel_ids", selectedIds).apply()
 
-        val updated = next.firstOrNull { it.channelId == channel.channelId } ?: return
         scheduleAutoCloudPush()
         if (updated.isSelected) {
             loadChannelAudio(updated)
@@ -1654,9 +1713,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             trackLoadJobs.remove(updated.channelId)?.cancel()
             loadingChannelIds.remove(updated.channelId)
             _isLoadingTracks.value = loadingChannelIds.isNotEmpty()
-            _tracksByChannel.value = _tracksByChannel.value.toMutableMap().apply {
-                remove(updated.channelId)
-            }
+            _tracksByChannel.update { it - updated.channelId }
         }
     }
 
@@ -1673,9 +1730,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         val enrichedCached = withContext(Dispatchers.Default) {
                             cached.map { applyCachedCover(it) }
                         }
-                        _tracksByChannel.value = _tracksByChannel.value.toMutableMap().apply {
-                            put(channel.channelId, enrichedCached)
-                        }
+                        _tracksByChannel.update { cur -> cur + (channel.channelId to enrichedCached) }
                         reconcileActiveTrackFileId(enrichedCached)
                         prefetchInitialCovers(enrichedCached.take(18))
                     }
@@ -1689,18 +1744,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val enriched = withContext(Dispatchers.Default) {
                         batch.map { applyCachedCover(it) }
                     }
-                    _tracksByChannel.value = _tracksByChannel.value.toMutableMap().apply {
-                        put(channel.channelId, enriched)
-                    }
+                    _tracksByChannel.update { cur -> cur + (channel.channelId to enriched) }
                     prefetchInitialCovers(enriched.take(20))
                 }
 
                 val enrichedFinal = withContext(Dispatchers.Default) {
                     finalTracks.map { applyCachedCover(it) }
                 }
-                _tracksByChannel.value = _tracksByChannel.value.toMutableMap().apply {
-                    put(channel.channelId, enrichedFinal)
-                }
+                _tracksByChannel.update { cur -> cur + (channel.channelId to enrichedFinal) }
                 reconcileActiveTrackFileId(enrichedFinal)
                 prefetchInitialCovers(enrichedFinal.take(28))
                 launch {
@@ -1752,16 +1803,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun reconcileActiveTrackFileId(loadedTracks: List<AudioTrack>) {
-        val cur = _currentTrack.value ?: return
-        val match = loadedTracks.firstOrNull { it.trackId == cur.trackId } ?: return
-        if (cur.fileId == 0 || cur.coverPath.isNullOrBlank()) {
-            _currentTrack.value = cur.copy(
-                fileId = if (cur.fileId > 0) cur.fileId else match.fileId,
-                fileSizeBytes = if (cur.fileSizeBytes > 0L) cur.fileSizeBytes else match.fileSizeBytes,
-                coverPath = cur.coverPath ?: match.coverPath,
-                coverFileId = if (cur.coverFileId > 0) cur.coverFileId else match.coverFileId,
-                coverMaxDim = if (cur.coverMaxDim > 0) cur.coverMaxDim else match.coverMaxDim
-            )
+        val firstMatch = loadedTracks.associateBy { it.trackId }
+        _currentTrack.update { cur ->
+            val match = cur?.let { firstMatch[it.trackId] } ?: return@update cur
+            if (cur.fileId == 0 || cur.coverPath.isNullOrBlank()) {
+                cur.copy(
+                    fileId = if (cur.fileId > 0) cur.fileId else match.fileId,
+                    fileSizeBytes = if (cur.fileSizeBytes > 0L) cur.fileSizeBytes else match.fileSizeBytes,
+                    coverPath = cur.coverPath ?: match.coverPath,
+                    coverFileId = if (cur.coverFileId > 0) cur.coverFileId else match.coverFileId,
+                    coverMaxDim = if (cur.coverMaxDim > 0) cur.coverMaxDim else match.coverMaxDim
+                )
+            } else {
+                cur
+            }
         }
     }
 
@@ -1846,133 +1901,155 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (batch.isEmpty()) return
 
-        _currentTrack.value?.let { cur ->
-            val newCover = batch[cur.trackId]
-            if (newCover != null && cur.coverPath != newCover) {
+        _currentTrack.update { cur ->
+            val newCover = cur?.let { batch[it.trackId] }
+            if (cur != null && newCover != null && cur.coverPath != newCover) {
                 val updated = cur.copy(coverPath = newCover)
-                _currentTrack.value = updated
                 updateWidgetAsync(updated, _isPlaying.value)
+                updated
+            } else {
+                cur
             }
         }
 
-        val queueNow = _queue.value
-        if (queueNow.any { batch.containsKey(it.trackId) && batch[it.trackId] != it.coverPath }) {
-            _queue.value = queueNow.map { t ->
-                val c = batch[t.trackId]
-                if (c != null && t.coverPath != c) t.copy(coverPath = c) else t
-            }
-        }
-
-        val tracklistNow = _tracklist.value
-        if (tracklistNow.any { batch.containsKey(it.trackId) && batch[it.trackId] != it.coverPath }) {
-            _tracklist.value = tracklistNow.map { t ->
-                val c = batch[t.trackId]
-                if (c != null && t.coverPath != c) t.copy(coverPath = c) else t
-            }
-        }
-
-        val favsNow = _favorites.value
-        if (favsNow.any { batch.containsKey(it.trackId) && batch[it.trackId] != it.coverPath }) {
-            _favorites.value = favsNow.map { t ->
-                val c = batch[t.trackId]
-                if (c != null && t.coverPath != c) t.copy(coverPath = c) else t
-            }
-        }
-
-        val plsNow = _playlists.value
-        var plsChanged = false
-        val updatedPls = plsNow.map { pl ->
-            if (pl.items.any { batch.containsKey(it.trackId) && batch[it.trackId] != it.coverPath }) {
-                plsChanged = true
-                pl.copy(items = pl.items.map { t ->
-                    val c = batch[t.trackId]
-                    if (c != null && t.coverPath != c) t.copy(coverPath = c) else t
-                })
-            } else pl
-        }
-        if (plsChanged) {
-            _playlists.value = updatedPls
-        }
-
-        val mapNow = _tracksByChannel.value
-        var mapChanged = false
-        val updatedMap = HashMap<String, List<AudioTrack>>(mapNow.size)
-        for ((cid, list) in mapNow) {
-            if (list.any { batch.containsKey(it.trackId) && batch[it.trackId] != it.coverPath }) {
-                mapChanged = true
-                updatedMap[cid] = list.map { t ->
+        _queue.update { queueNow ->
+            if (queueNow.any { batch.containsKey(it.trackId) && batch[it.trackId] != it.coverPath }) {
+                queueNow.map { t ->
                     val c = batch[t.trackId]
                     if (c != null && t.coverPath != c) t.copy(coverPath = c) else t
                 }
             } else {
-                updatedMap[cid] = list
+                queueNow
             }
         }
-        if (mapChanged) {
-            _tracksByChannel.value = updatedMap
+
+        _tracklist.update { tracklistNow ->
+            if (tracklistNow.any { batch.containsKey(it.trackId) && batch[it.trackId] != it.coverPath }) {
+                tracklistNow.map { t ->
+                    val c = batch[t.trackId]
+                    if (c != null && t.coverPath != c) t.copy(coverPath = c) else t
+                }
+            } else {
+                tracklistNow
+            }
         }
 
-        val mixesNow = _mixes.value
-        if (mixesNow.any { m -> m.tracks.any { batch.containsKey(it.trackId) && batch[it.trackId] != it.coverPath } }) {
-            _mixes.value = mixesNow.map { m ->
-                if (m.tracks.any { batch.containsKey(it.trackId) && batch[it.trackId] != it.coverPath }) {
-                    val nextTracks = m.tracks.map { t ->
+        _favorites.update { favsNow ->
+            if (favsNow.any { batch.containsKey(it.trackId) && batch[it.trackId] != it.coverPath }) {
+                favsNow.map { t ->
+                    val c = batch[t.trackId]
+                    if (c != null && t.coverPath != c) t.copy(coverPath = c) else t
+                }
+            } else {
+                favsNow
+            }
+        }
+
+        _playlists.update { plsNow ->
+            if (plsNow.any { pl -> pl.items.any { batch.containsKey(it.trackId) && batch[it.trackId] != it.coverPath } }) {
+                plsNow.map { pl ->
+                    if (pl.items.any { batch.containsKey(it.trackId) && batch[it.trackId] != it.coverPath }) {
+                        pl.copy(items = pl.items.map { t ->
+                            val c = batch[t.trackId]
+                            if (c != null && t.coverPath != c) t.copy(coverPath = c) else t
+                        })
+                    } else pl
+                }
+            } else {
+                plsNow
+            }
+        }
+
+        _tracksByChannel.update { mapNow ->
+            var changed = false
+            val updatedMap = HashMap<String, List<AudioTrack>>(mapNow.size)
+            for ((cid, list) in mapNow) {
+                if (list.any { batch.containsKey(it.trackId) && batch[it.trackId] != it.coverPath }) {
+                    changed = true
+                    updatedMap[cid] = list.map { t ->
                         val c = batch[t.trackId]
                         if (c != null && t.coverPath != c) t.copy(coverPath = c) else t
                     }
-                    m.copy(
-                        coverPath = RecommendationEngine.pickMixCover(nextTracks) ?: m.coverPath,
-                        tracks = nextTracks
-                    )
-                } else m
+                } else {
+                    updatedMap[cid] = list
+                }
+            }
+            if (changed) updatedMap else mapNow
+        }
+
+        _mixes.update { mixesNow ->
+            if (mixesNow.any { m -> m.tracks.any { batch.containsKey(it.trackId) && batch[it.trackId] != it.coverPath } }) {
+                mixesNow.map { m ->
+                    if (m.tracks.any { batch.containsKey(it.trackId) && batch[it.trackId] != it.coverPath }) {
+                        val nextTracks = m.tracks.map { t ->
+                            val c = batch[t.trackId]
+                            if (c != null && t.coverPath != c) t.copy(coverPath = c) else t
+                        }
+                        m.copy(
+                            coverPath = RecommendationEngine.pickMixCover(nextTracks) ?: m.coverPath,
+                            tracks = nextTracks
+                        )
+                    } else m
+                }
+            } else {
+                mixesNow
             }
         }
 
-        val autoNow = _autoPlaylists.value
-        if (autoNow.any { m -> m.tracks.any { batch.containsKey(it.trackId) && batch[it.trackId] != it.coverPath } }) {
-            _autoPlaylists.value = autoNow.map { m ->
-                if (m.tracks.any { batch.containsKey(it.trackId) && batch[it.trackId] != it.coverPath }) {
-                    val nextTracks = m.tracks.map { t ->
-                        val c = batch[t.trackId]
-                        if (c != null && t.coverPath != c) t.copy(coverPath = c) else t
-                    }
-                    m.copy(
-                        coverPath = RecommendationEngine.pickMixCover(nextTracks) ?: m.coverPath,
-                        tracks = nextTracks
-                    )
-                } else m
+        _autoPlaylists.update { autoNow ->
+            if (autoNow.any { m -> m.tracks.any { batch.containsKey(it.trackId) && batch[it.trackId] != it.coverPath } }) {
+                autoNow.map { m ->
+                    if (m.tracks.any { batch.containsKey(it.trackId) && batch[it.trackId] != it.coverPath }) {
+                        val nextTracks = m.tracks.map { t ->
+                            val c = batch[t.trackId]
+                            if (c != null && t.coverPath != c) t.copy(coverPath = c) else t
+                        }
+                        m.copy(
+                            coverPath = RecommendationEngine.pickMixCover(nextTracks) ?: m.coverPath,
+                            tracks = nextTracks
+                        )
+                    } else m
+                }
+            } else {
+                autoNow
             }
         }
 
-        val seriesNow = _seriesGroups.value
-        if (seriesNow.any { s -> s.tracks.any { batch.containsKey(it.trackId) && batch[it.trackId] != it.coverPath } }) {
-            _seriesGroups.value = seriesNow.map { s ->
-                if (s.tracks.any { batch.containsKey(it.trackId) && batch[it.trackId] != it.coverPath }) {
-                    val nextTracks = s.tracks.map { t ->
-                        val c = batch[t.trackId]
-                        if (c != null && t.coverPath != c) t.copy(coverPath = c) else t
-                    }
-                    s.copy(
-                        coverPath = RecommendationEngine.pickMixCover(nextTracks) ?: s.coverPath,
-                        tracks = nextTracks
-                    )
-                } else s
+        _seriesGroups.update { seriesNow ->
+            if (seriesNow.any { s -> s.tracks.any { batch.containsKey(it.trackId) && batch[it.trackId] != it.coverPath } }) {
+                seriesNow.map { s ->
+                    if (s.tracks.any { batch.containsKey(it.trackId) && batch[it.trackId] != it.coverPath }) {
+                        val nextTracks = s.tracks.map { t ->
+                            val c = batch[t.trackId]
+                            if (c != null && t.coverPath != c) t.copy(coverPath = c) else t
+                        }
+                        s.copy(
+                            coverPath = RecommendationEngine.pickMixCover(nextTracks) ?: s.coverPath,
+                            tracks = nextTracks
+                        )
+                    } else s
+                }
+            } else {
+                seriesNow
             }
         }
 
-        val catsNow = _categories.value
-        if (catsNow.any { c -> c.tracks.any { batch.containsKey(it.trackId) && batch[it.trackId] != it.coverPath } }) {
-            _categories.value = catsNow.map { c ->
-                if (c.tracks.any { batch.containsKey(it.trackId) && batch[it.trackId] != it.coverPath }) {
-                    val nextTracks = c.tracks.map { t ->
-                        val cov = batch[t.trackId]
-                        if (cov != null && t.coverPath != cov) t.copy(coverPath = cov) else t
-                    }
-                    c.copy(
-                        coverPath = RecommendationEngine.pickMixCover(nextTracks) ?: c.coverPath,
-                        tracks = nextTracks
-                    )
-                } else c
+        _categories.update { catsNow ->
+            if (catsNow.any { c -> c.tracks.any { batch.containsKey(it.trackId) && batch[it.trackId] != it.coverPath } }) {
+                catsNow.map { c ->
+                    if (c.tracks.any { batch.containsKey(it.trackId) && batch[it.trackId] != it.coverPath }) {
+                        val nextTracks = c.tracks.map { t ->
+                            val cov = batch[t.trackId]
+                            if (cov != null && t.coverPath != cov) t.copy(coverPath = cov) else t
+                        }
+                        c.copy(
+                            coverPath = RecommendationEngine.pickMixCover(nextTracks) ?: c.coverPath,
+                            tracks = nextTracks
+                        )
+                    } else c
+                }
+            } else {
+                catsNow
             }
         }
     }
@@ -1989,9 +2066,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             description = collection.description.ifBlank { collection.subtitle },
             items = tracks
         )
-        val updated = _playlists.value + newPl
-        _playlists.value = updated
-        savePlaylists(updated)
+        var snapshot: List<UserPlaylist> = emptyList()
+        _playlists.update { cur ->
+            val updated = cur + newPl
+            snapshot = updated
+            updated
+        }
+        savePlaylists(snapshot)
         scheduleAutoCloudPush()
     }
 
@@ -2175,6 +2256,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 recordPlaybackSignal(playableTrack, sameTrackResumePos / 1000L, countPlay = true)
                 triggerNextTrackPrefetch(delayMs = 2_500L)
             } else {
+                connectMediaController()
                 pendingPlayAction = { playTrack(playableTrack, contextQueue, preserveFileId, pushHistory, forcedLocalFile) }
             }
             persistPlaybackSnapshot(forceCloud = true, forceLocal = true)
@@ -2228,6 +2310,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val mc = mediaController
         val cur = _currentTrack.value
         if (mc == null) {
+            connectMediaController()
             if (cur != null) {
                 pendingPlayAction = { togglePlayPause() }
             }
@@ -2253,14 +2336,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun seekTo(ms: Long) {
-        val target = ms.coerceAtLeast(0L)
+        val dur = maxOf(_durationMs.value, mediaController?.duration ?: 0L)
+        val target = if (dur > 0L) ms.coerceIn(0L, dur) else ms.coerceAtLeast(0L)
         _positionMs.value = target
         mediaController?.seekTo(target)
     }
 
     fun skipBySeconds(deltaSec: Int) {
         val mc = mediaController ?: return
-        val target = (mc.currentPosition + deltaSec * 1000L).coerceAtLeast(0L)
+        val raw = mc.currentPosition + deltaSec * 1000L
+        val dur = maxOf(mc.duration, _durationMs.value)
+        val target = if (dur > 0L) raw.coerceIn(0L, dur) else raw.coerceAtLeast(0L)
         _positionMs.value = target
         mc.seekTo(target)
     }
@@ -2336,12 +2422,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleDislikeTrack(track: AudioTrack) {
-        val already = track.trackId in _dislikedIds.value
-        val updated = if (already) _dislikedIds.value - track.trackId else _dislikedIds.value + track.trackId
-        _dislikedIds.value = updated
-        saveDislikedIds(updated)
+        var addedDislike = false
+        var snapshot: Set<String> = emptySet()
+        _dislikedIds.update { cur ->
+            val already = track.trackId in cur
+            addedDislike = !already
+            val updated = if (already) cur - track.trackId else cur + track.trackId
+            snapshot = updated
+            updated
+        }
+        saveDislikedIds(snapshot)
         scheduleAutoCloudPush()
-        if (!already) {
+        if (addedDislike) {
+            val tid = track.trackId
+            _mixes.update { list ->
+                list.mapNotNull { col ->
+                    val filtered = col.tracks.filterNot { it.trackId == tid }
+                    if (filtered.isEmpty()) null else col.copy(tracks = filtered)
+                }
+            }
+            _autoPlaylists.update { list ->
+                list.mapNotNull { col ->
+                    val filtered = col.tracks.filterNot { it.trackId == tid }
+                    if (filtered.isEmpty()) null else col.copy(tracks = filtered)
+                }
+            }
+            lockedMixSnapshots = lockedMixSnapshots.mapNotNull { snap ->
+                val filteredIds = snap.trackIds.filterNot { it == tid }
+                if (filteredIds.isEmpty()) null else snap.copy(trackIds = filteredIds)
+            }
             _uiMessage.value = "Скрыто из рекомендаций: ${track.title.take(36)}"
             if (_currentTrack.value?.trackId == track.trackId) {
                 playNext()
@@ -2646,20 +2755,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun addToTracklist(track: AudioTrack) {
-        if (_tracklist.value.any { it.trackId == track.trackId }) return
-        val updated = _tracklist.value + track
-        _tracklist.value = updated
+        var changed = false
+        var snapshot: List<AudioTrack> = emptyList()
+        _tracklist.update { cur ->
+            if (cur.any { it.trackId == track.trackId }) {
+                cur
+            } else {
+                changed = true
+                val updated = cur + track
+                snapshot = updated
+                updated
+            }
+        }
+        if (!changed) return
         _isTracklistMode.value = true
-        saveTrackList("tracklist_json", updated)
+        saveTrackList("tracklist_json", snapshot)
         prefs.edit().putBoolean("tracklist_mode", true).apply()
         scheduleAutoCloudPush()
     }
 
     fun removeFromTracklist(trackId: String) {
-        val updated = _tracklist.value.filterNot { it.trackId == trackId }
-        _tracklist.value = updated
-        saveTrackList("tracklist_json", updated)
-        if (updated.isEmpty()) {
+        var snapshot: List<AudioTrack> = emptyList()
+        _tracklist.update { cur ->
+            val updated = cur.filterNot { it.trackId == trackId }
+            snapshot = updated
+            updated
+        }
+        saveTrackList("tracklist_json", snapshot)
+        if (snapshot.isEmpty()) {
             _isTracklistMode.value = false
             prefs.edit().putBoolean("tracklist_mode", false).apply()
         }
@@ -2667,12 +2790,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun moveTracklistItem(fromIndex: Int, toIndex: Int) {
-        val mutable = _tracklist.value.toMutableList()
-        if (fromIndex !in mutable.indices || toIndex !in mutable.indices || fromIndex == toIndex) return
-        val item = mutable.removeAt(fromIndex)
-        mutable.add(toIndex, item)
-        _tracklist.value = mutable
-        saveTrackList("tracklist_json", mutable)
+        var moved = false
+        var snapshot: List<AudioTrack> = emptyList()
+        _tracklist.update { cur ->
+            if (fromIndex !in cur.indices || toIndex !in cur.indices || fromIndex == toIndex) {
+                cur
+            } else {
+                moved = true
+                val mutable = cur.toMutableList()
+                val item = mutable.removeAt(fromIndex)
+                mutable.add(toIndex, item)
+                snapshot = mutable
+                mutable
+            }
+        }
+        if (!moved) return
+        saveTrackList("tracklist_json", snapshot)
         scheduleAutoCloudPush()
     }
 
@@ -2684,14 +2817,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleFavorite(track: AudioTrack) {
-        val exists = _favorites.value.any { it.trackId == track.trackId }
-        val updated = if (exists) {
-            _favorites.value.filterNot { it.trackId == track.trackId }
-        } else {
-            listOf(track) + _favorites.value
+        var snapshot: List<AudioTrack> = emptyList()
+        _favorites.update { cur ->
+            val exists = cur.any { it.trackId == track.trackId }
+            val updated = if (exists) {
+                cur.filterNot { it.trackId == track.trackId }
+            } else {
+                listOf(track) + cur
+            }
+            snapshot = updated
+            updated
         }
-        _favorites.value = updated
-        saveTrackList("favorites_json", updated)
+        saveTrackList("favorites_json", snapshot)
         scheduleAutoCloudPush()
     }
 
@@ -2704,43 +2841,63 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             description = description.trim(),
             items = listOfNotNull(initialTrack)
         )
-        val updated = _playlists.value + newPl
-        _playlists.value = updated
-        savePlaylists(updated)
+        var snapshot: List<UserPlaylist> = emptyList()
+        _playlists.update { cur ->
+            val updated = cur + newPl
+            snapshot = updated
+            updated
+        }
+        savePlaylists(snapshot)
         scheduleAutoCloudPush()
     }
 
     fun deletePlaylist(playlistId: String) {
-        val updated = _playlists.value.filterNot { it.id == playlistId }
-        _playlists.value = updated
-        savePlaylists(updated)
+        var snapshot: List<UserPlaylist> = emptyList()
+        _playlists.update { cur ->
+            val updated = cur.filterNot { it.id == playlistId }
+            snapshot = updated
+            updated
+        }
+        savePlaylists(snapshot)
         scheduleAutoCloudPush()
     }
 
     fun addTrackToPlaylist(playlistId: String, track: AudioTrack) {
-        var addedOrder = -1
-        val updated = _playlists.value.map { pl ->
-            if (pl.id == playlistId && pl.items.none { it.trackId == track.trackId }) {
-                addedOrder = pl.items.size
-                pl.copy(items = pl.items + track)
-            } else pl
+        var added = false
+        var snapshot: List<UserPlaylist> = emptyList()
+        _playlists.update { cur ->
+            val updated = cur.map { pl ->
+                if (pl.id == playlistId && pl.items.none { it.trackId == track.trackId }) {
+                    added = true
+                    pl.copy(items = pl.items + track)
+                } else pl
+            }
+            snapshot = updated
+            updated
         }
-        _playlists.value = updated
-        savePlaylists(updated)
-        if (addedOrder >= 0) {
+        if (added) {
+            savePlaylists(snapshot)
             scheduleAutoCloudPush()
         }
     }
 
     fun removeTrackFromPlaylist(playlistId: String, trackId: String) {
-        val updated = _playlists.value.map { pl ->
-            if (pl.id == playlistId) {
-                pl.copy(items = pl.items.filterNot { it.trackId == trackId })
-            } else pl
+        var removed = false
+        var snapshot: List<UserPlaylist> = emptyList()
+        _playlists.update { cur ->
+            val updated = cur.map { pl ->
+                if (pl.id == playlistId && pl.items.any { it.trackId == trackId }) {
+                    removed = true
+                    pl.copy(items = pl.items.filterNot { it.trackId == trackId })
+                } else pl
+            }
+            snapshot = updated
+            updated
         }
-        _playlists.value = updated
-        savePlaylists(updated)
-        scheduleAutoCloudPush()
+        if (removed) {
+            savePlaylists(snapshot)
+            scheduleAutoCloudPush()
+        }
     }
 
     fun refreshProxies() {
@@ -2888,29 +3045,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (clearCovers) {
                     resolvedCovers.clear()
                     inFlightCoverIds.clear()
-                    _currentTrack.value = _currentTrack.value?.copy(coverPath = null)
-                    _queue.value = _queue.value.map { it.copy(coverPath = null) }
-                    _tracklist.value = _tracklist.value.map { it.copy(coverPath = null) }
-                    _favorites.value = _favorites.value.map { it.copy(coverPath = null) }
-                    _playlists.value = _playlists.value.map { pl ->
-                        pl.copy(items = pl.items.map { it.copy(coverPath = null) })
+                    _currentTrack.update { it?.copy(coverPath = null) }
+                    _queue.update { q -> q.map { it.copy(coverPath = null) } }
+                    _tracklist.update { tl -> tl.map { it.copy(coverPath = null) } }
+                    _favorites.update { fav -> fav.map { it.copy(coverPath = null) } }
+                    _playlists.update { pls -> pls.map { pl -> pl.copy(items = pl.items.map { it.copy(coverPath = null) }) } }
+                    _mixes.update { mxs -> mxs.map { m -> m.copy(coverPath = null, tracks = m.tracks.map { it.copy(coverPath = null) }) } }
+                    _autoPlaylists.update { apl -> apl.map { m -> m.copy(coverPath = null, tracks = m.tracks.map { it.copy(coverPath = null) }) } }
+                    _seriesGroups.update { sgs -> sgs.map { s -> s.copy(coverPath = null, tracks = s.tracks.map { it.copy(coverPath = null) }) } }
+                    _categories.update { cats -> cats.map { c -> c.copy(coverPath = null, tracks = c.tracks.map { it.copy(coverPath = null) }) } }
+                    _tracksByChannel.update { map ->
+                        map.mapValues { (_, list) -> list.map { it.copy(coverPath = null) } }
                     }
-                    _mixes.value = _mixes.value.map { m ->
-                        m.copy(coverPath = null, tracks = m.tracks.map { it.copy(coverPath = null) })
-                    }
-                    _autoPlaylists.value = _autoPlaylists.value.map { m ->
-                        m.copy(coverPath = null, tracks = m.tracks.map { it.copy(coverPath = null) })
-                    }
-                    _seriesGroups.value = _seriesGroups.value.map { s ->
-                        s.copy(coverPath = null, tracks = s.tracks.map { it.copy(coverPath = null) })
-                    }
-                    _categories.value = _categories.value.map { c ->
-                        c.copy(coverPath = null, tracks = c.tracks.map { it.copy(coverPath = null) })
-                    }
-                    val updatedMap = _tracksByChannel.value.mapValues { (_, list) ->
-                        list.map { it.copy(coverPath = null) }
-                    }
-                    _tracksByChannel.value = updatedMap
                     persistPlaybackSnapshot(forceCloud = false, forceLocal = true)
                     updateWidgetAsync(_currentTrack.value, _isPlaying.value)
                 }
@@ -3140,7 +3286,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun saveLockedMixSnapshots(
         snapshots: List<LockedMixSnapshot>,
         builtAtMs: Long,
-        channelSig: String
+        channelSig: String,
+        catalogSig: String
     ) {
         persistScope.launch {
             val arr = JSONArray()
@@ -3163,6 +3310,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .putString(PREF_LOCKED_MIXES_JSON, arr.toString())
                 .putLong(PREF_LAST_MIXES_BUILD_MS, builtAtMs)
                 .putString(PREF_MIXES_CHANNEL_SIG, channelSig)
+                .putString(PREF_MIXES_CATALOG_SIG, catalogSig)
                 .apply()
         }
     }
@@ -3213,11 +3361,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    override fun onCleared() {
+        AudiobookPlayerService.onSkipNextRequested = null
+        AudiobookPlayerService.onSkipPreviousRequested = null
+        AudiobookPlayerService.onWidgetPlayPauseRequested = null
+        mediaControllerFuture?.let { MediaController.releaseFuture(it) }
+        mediaControllerFuture = null
+        mediaController = null
+        persistScope.cancel()
+        super.onCleared()
+    }
+
     companion object {
         private const val MIX_REFRESH_INTERVAL_MS = 24L * 60L * 60L * 1000L
         private const val PREF_RECOMMENDATION_SEED = "recommendation_seed"
         private const val PREF_LAST_MIXES_BUILD_MS = "last_mixes_build_ms"
         private const val PREF_MIXES_CHANNEL_SIG = "mixes_channel_sig"
+        private const val PREF_MIXES_CATALOG_SIG = "mixes_catalog_sig"
         private const val PREF_LOCKED_MIXES_JSON = "locked_mixes_snapshot_json"
         private const val PREF_TRACK_POSITIONS_JSON = "track_positions_json"
         private const val PREF_DISLIKED_IDS_JSON = "disliked_ids_json"

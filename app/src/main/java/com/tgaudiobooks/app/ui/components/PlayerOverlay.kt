@@ -3,6 +3,7 @@ package com.tgaudiobooks.app.ui.components
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -14,13 +15,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -30,6 +25,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -104,6 +100,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -118,6 +115,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -128,6 +126,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -148,15 +148,14 @@ import com.tgaudiobooks.app.data.model.SleepTimerState
 import com.tgaudiobooks.app.data.model.SourceType
 import com.tgaudiobooks.app.data.model.TelegramChannel
 import com.tgaudiobooks.app.data.model.UserPlaylist
-import com.tgaudiobooks.app.data.telegram.TelegramDeepLinks
 import com.tgaudiobooks.app.data.recommendations.RecommendationEngine
+import com.tgaudiobooks.app.data.telegram.TelegramDeepLinks
 import com.tgaudiobooks.app.ui.screens.CoverArtworkBox
 import java.io.File
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
-import androidx.compose.runtime.collectAsState
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
@@ -184,20 +183,25 @@ fun PlayingEqualizerBars(
     Canvas(modifier = modifier.size(14.dp)) {
         val barW = size.width * 0.22f
         val gap = (size.width - barW * 3f) / 2f
-        val ratios = if (isPlaying) {
-            listOf(
-                0.35f + 0.65f * ((sin(phase.toDouble()) + 1.0) / 2.0).toFloat(),
-                0.30f + 0.70f * ((sin(phase.toDouble() + 2.1) + 1.0) / 2.0).toFloat(),
-                0.40f + 0.60f * ((sin(phase.toDouble() + 4.2) + 1.0) / 2.0).toFloat()
-            )
-        } else {
-            listOf(0.42f, 0.74f, 0.54f)
-        }
-        ratios.forEachIndexed { idx, r ->
+        val barColor = color.copy(alpha = if (isPlaying) 1f else 0.72f)
+        for (idx in 0 until 3) {
+            val r = if (isPlaying) {
+                when (idx) {
+                    0 -> 0.35f + 0.65f * ((sin(phase.toDouble()) + 1.0) / 2.0).toFloat()
+                    1 -> 0.30f + 0.70f * ((sin(phase.toDouble() + 2.1) + 1.0) / 2.0).toFloat()
+                    else -> 0.40f + 0.60f * ((sin(phase.toDouble() + 4.2) + 1.0) / 2.0).toFloat()
+                }
+            } else {
+                when (idx) {
+                    0 -> 0.42f
+                    1 -> 0.74f
+                    else -> 0.54f
+                }
+            }
             val bh = (size.height * r).coerceAtLeast(barW)
             val left = idx * (barW + gap)
             drawRoundRect(
-                color = color.copy(alpha = if (isPlaying) 1f else 0.72f),
+                color = barColor,
                 topLeft = Offset(left, size.height - bh),
                 size = Size(barW, bh),
                 cornerRadius = CornerRadius(barW / 2f, barW / 2f)
@@ -219,9 +223,18 @@ fun AnimatedProgressBarCanvas(
     interactive: Boolean = false,
     showThumb: Boolean = interactive,
     onSeekProgress: ((Float) -> Unit)? = null,
+    onScrubPreview: ((Float?) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val clamped = progress.coerceIn(0f, 1f)
+    val haptic = LocalHapticFeedback.current
+    var isDragging by remember { mutableStateOf(false) }
+    var dragProgress by remember { mutableFloatStateOf(progress.coerceIn(0f, 1f)) }
+    val clamped = (if (isDragging) dragProgress else progress).coerceIn(0f, 1f)
+    val thumbScale by animateFloatAsState(
+        targetValue = if (isDragging) 1.24f else 1f,
+        animationSpec = BubbleMotion.bouncySpring(),
+        label = "thumb_scrub_scale"
+    )
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
     val tertiary = MaterialTheme.colorScheme.tertiary
@@ -244,22 +257,48 @@ fun AnimatedProgressBarCanvas(
     }
 
     val latestOnSeekProgress by rememberUpdatedState(onSeekProgress)
+    val latestOnScrubPreview by rememberUpdatedState(onScrubPreview)
     val seekModifier = if (interactive && onSeekProgress != null) {
         modifier
             .pointerInput(Unit) {
                 detectTapGestures { offset ->
                     if (size.width > 0) {
-                        latestOnSeekProgress?.invoke((offset.x / size.width).coerceIn(0f, 1f))
+                        val p = (offset.x / size.width).coerceIn(0f, 1f)
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        latestOnSeekProgress?.invoke(p)
                     }
                 }
             }
             .pointerInput(Unit) {
-                detectHorizontalDragGestures { change, _ ->
-                    change.consume()
-                    if (size.width > 0) {
-                        latestOnSeekProgress?.invoke((change.position.x / size.width).coerceIn(0f, 1f))
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        if (size.width > 0) {
+                            val p = (offset.x / size.width).coerceIn(0f, 1f)
+                            isDragging = true
+                            dragProgress = p
+                            latestOnScrubPreview?.invoke(p)
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        if (size.width > 0) {
+                            val p = (change.position.x / size.width).coerceIn(0f, 1f)
+                            dragProgress = p
+                            latestOnScrubPreview?.invoke(p)
+                        }
+                    },
+                    onDragEnd = {
+                        val commitP = dragProgress
+                        isDragging = false
+                        latestOnScrubPreview?.invoke(null)
+                        latestOnSeekProgress?.invoke(commitP)
+                    },
+                    onDragCancel = {
+                        isDragging = false
+                        latestOnScrubPreview?.invoke(null)
                     }
-                }
+                )
             }
     } else {
         modifier
@@ -468,13 +507,13 @@ fun AnimatedProgressBarCanvas(
             if ((style == ProgressBarStyle.GLOW || style == ProgressBarStyle.NEON) && isPlaying) {
                 drawCircle(
                     color = thumbColor.copy(alpha = 0.25f * (1f - phase * 0.5f)),
-                    radius = 12.dp.toPx(),
+                    radius = 12.dp.toPx() * thumbScale,
                     center = Offset(thumbCenterX, cy)
                 )
             }
             if (isPillThumb) {
-                val pillW = 6.dp.toPx()
-                val pillH = 20.dp.toPx().coerceAtMost(h)
+                val pillW = 6.dp.toPx() * thumbScale
+                val pillH = (20.dp.toPx() * thumbScale).coerceAtMost(h)
                 drawRoundRect(
                     color = surfaceColor,
                     topLeft = Offset(thumbCenterX - pillW / 2f - 2f, cy - pillH / 2f - 2f),
@@ -490,12 +529,12 @@ fun AnimatedProgressBarCanvas(
             } else {
                 drawCircle(
                     color = surfaceColor,
-                    radius = 9.dp.toPx(),
+                    radius = 9.dp.toPx() * thumbScale,
                     center = Offset(thumbCenterX, cy)
                 )
                 drawCircle(
                     color = thumbColor,
-                    radius = 7.dp.toPx(),
+                    radius = 7.dp.toPx() * thumbScale,
                     center = Offset(thumbCenterX, cy)
                 )
             }
@@ -558,6 +597,8 @@ fun MiniPlayerBar(
     positionMsFlow: StateFlow<Long>,
     durationMsFlow: StateFlow<Long>,
     progressBarStyle: ProgressBarStyle = ProgressBarStyle.WAVE,
+    contentAlpha: Float = 1f,
+    onBoundsChanged: (Rect) -> Unit = {},
     onExpand: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onNext: () -> Unit,
@@ -582,6 +623,8 @@ fun MiniPlayerBar(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 4.dp)
+            .onGloballyPositioned { onBoundsChanged(it.boundsInRoot()) }
+            .graphicsLayer { alpha = contentAlpha }
             .clip(RoundedCornerShape(28.dp))
             .clickable(onClick = onExpand)
             .pointerInput(Unit) {
@@ -629,7 +672,7 @@ fun MiniPlayerBar(
                 AnimatedContent(
                     targetState = track,
                     contentKey = { it.trackId },
-                    transitionSpec = { BubbleMotion.bubbleContentTransform() },
+                    transitionSpec = { BubbleMotion.fadeThrough() },
                     label = "mini_cover_swap"
                 ) { activeTrack ->
                     CoverArtworkBox(
@@ -695,6 +738,8 @@ private fun FullPlayerSeekSection(
     val durationMs by durationMsFlow.collectAsState()
     val maxDur = durationMs.coerceAtLeast(1L).toFloat()
     val normProgress = (positionMs.toFloat() / maxDur).coerceIn(0f, 1f)
+    var scrubPreview by remember { mutableStateOf<Float?>(null) }
+    val displayPosMs = scrubPreview?.let { (it * maxDur).toLong() } ?: positionMs
 
     AnimatedProgressBarCanvas(
         progress = normProgress,
@@ -702,6 +747,7 @@ private fun FullPlayerSeekSection(
         isPlaying = isPlaying,
         interactive = true,
         onSeekProgress = { p -> onSeekTo((p * maxDur).toLong()) },
+        onScrubPreview = { preview -> scrubPreview = preview },
         modifier = Modifier
             .fillMaxWidth()
             .height(34.dp)
@@ -713,9 +759,10 @@ private fun FullPlayerSeekSection(
         modifier = Modifier.fillMaxWidth()
     ) {
         Text(
-            text = formatPlayerTime(positionMs),
+            text = formatPlayerTime(displayPosMs),
             style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = if (scrubPreview != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = if (scrubPreview != null) FontWeight.SemiBold else FontWeight.Normal
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Surface(
@@ -741,7 +788,7 @@ private fun FullPlayerSeekSection(
                 )
             }
         }
-        val remMs = (durationMs - positionMs).coerceAtLeast(0L)
+        val remMs = (durationMs - displayPosMs).coerceAtLeast(0L)
         Text(
             text = if (durationMs > 0) "-${formatPlayerTime(remMs)}" else "0:00",
             style = MaterialTheme.typography.labelMedium,
@@ -807,7 +854,8 @@ fun FullScreenPlayerModal(
     onToggleTracklistMode: (Boolean) -> Unit,
     onOpenChannel: (String) -> Unit = {},
     onOpenTelegramChat: (channelId: String, title: String, username: String, focusMessageId: Long) -> Unit = { _, _, _, _ -> },
-    onRequestCover: (AudioTrack) -> Unit = {}
+    onRequestCover: (AudioTrack) -> Unit = {},
+    pillController: PillExpandController? = null
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -852,6 +900,7 @@ fun FullScreenPlayerModal(
     }
 
     val latestOnCollapse by rememberUpdatedState(onCollapse)
+    val latestPillController by rememberUpdatedState(pillController)
     val sheetOffsetY = remember { Animatable(0f) }
     val bgTop = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.68f)
     val bgMid = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.34f)
@@ -865,40 +914,61 @@ fun FullScreenPlayerModal(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
-                val y = sheetOffsetY.value
-                translationY = y
-                val s = (1f - (y / 2400f)).coerceIn(0.92f, 1f)
-                scaleX = s
-                scaleY = s
+                if (latestPillController == null) {
+                    val y = sheetOffsetY.value
+                    translationY = y
+                    val s = (1f - (y / 2400f)).coerceIn(0.92f, 1f)
+                    scaleX = s
+                    scaleY = s
+                }
             }
             .pointerInput(pagerState.currentPage) {
                 if (pagerState.currentPage == 0) {
+                    var dragAccumY = 0f
                     detectVerticalDragGestures(
+                        onDragStart = {
+                            dragAccumY = 0f
+                        },
                         onVerticalDrag = { _, dragAmount ->
-                            scope.launch {
-                                sheetOffsetY.snapTo((sheetOffsetY.value + dragAmount).coerceAtLeast(0f))
+                            dragAccumY = (dragAccumY + dragAmount).coerceAtLeast(0f)
+                            val ctrl = latestPillController
+                            if (ctrl != null) {
+                                ctrl.onDragFraction(dragAccumY / 720f)
+                            } else {
+                                scope.launch { sheetOffsetY.snapTo(dragAccumY) }
                             }
                         },
                         onDragEnd = {
-                            val current = sheetOffsetY.value
-                            scope.launch {
-                                if (current > 180f) {
-                                    latestOnCollapse()
-                                    sheetOffsetY.snapTo(0f)
-                                } else {
+                            val shouldDismiss = dragAccumY > 170f
+                            dragAccumY = 0f
+                            val ctrl = latestPillController
+                            if (ctrl != null) {
+                                ctrl.onDragRelease(shouldDismiss)
+                            } else {
+                                scope.launch {
+                                    if (shouldDismiss) {
+                                        latestOnCollapse()
+                                    } else {
+                                        sheetOffsetY.animateTo(
+                                            0f,
+                                            spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                        onDragCancel = {
+                            dragAccumY = 0f
+                            val ctrl = latestPillController
+                            if (ctrl != null) {
+                                ctrl.onDragRelease(false)
+                            } else {
+                                scope.launch {
                                     sheetOffsetY.animateTo(
                                         0f,
                                         spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
                                     )
                                 }
-                            }
-                        },
-                        onDragCancel = {
-                            scope.launch {
-                                sheetOffsetY.animateTo(
-                                    0f,
-                                    spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
-                                )
                             }
                         }
                     )
@@ -1206,10 +1276,7 @@ fun FullScreenPlayerModal(
                                 AnimatedContent(
                                     targetState = track,
                                     contentKey = { it.trackId },
-                                    transitionSpec = {
-                                        (scaleIn(initialScale = 0.94f, animationSpec = tween(220)) + fadeIn(tween(220)))
-                                            .togetherWith(scaleOut(targetScale = 0.94f, animationSpec = tween(180)) + fadeOut(tween(180)))
-                                    },
+                                    transitionSpec = { BubbleMotion.fadeThrough() },
                                     label = "cover_crossfade"
                                 ) { activeTrack ->
                                     val coverModel = remember(activeTrack.coverPath, context) {
@@ -1482,50 +1549,27 @@ fun FullScreenPlayerModal(
                                 .fillMaxSize()
                                 .padding(top = 6.dp)
                         ) {
-                            // M3 Rounded Segmented Pill Switcher
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainer,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    modifier = Modifier.padding(4.dp)
-                                ) {
-                                    listOf(
-                                        0 to "Очередь (${queue.size})",
-                                        1 to "Треклист (${tracklist.size})"
-                                    ).forEach { (tabIndex, label) ->
-                                        val active = queueTab == tabIndex
-                                        Surface(
-                                            shape = RoundedCornerShape(14.dp),
-                                            color = if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                                            contentColor = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .clip(RoundedCornerShape(14.dp))
-                                                .clickable { queueTab = tabIndex }
-                                        ) {
-                                            Box(
-                                                contentAlignment = Alignment.Center,
-                                                modifier = Modifier.padding(vertical = 11.dp, horizontal = 8.dp)
-                                            ) {
-                                                Text(
-                                                    text = label,
-                                                    style = MaterialTheme.typography.labelLarge,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            SlidingBubbleTabBar(
+                                items = listOf(
+                                    BubbleNavItem("Очередь (${queue.size})", Icons.AutoMirrored.Filled.QueueMusic),
+                                    BubbleNavItem("Треклист (${tracklist.size})", Icons.AutoMirrored.Filled.FormatListBulleted)
+                                ),
+                                selectedIndex = queueTab,
+                                onSelect = { queueTab = it },
+                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
 
                             Spacer(Modifier.height(10.dp))
 
-                            if (queueTab == 0) {
+                            AnimatedContent(
+                                targetState = queueTab,
+                                transitionSpec = { BubbleMotion.sharedAxisX(forward = targetState > initialState) },
+                                modifier = Modifier.weight(1f),
+                                label = "queue_tracklist_switch"
+                            ) { activeQueueTab ->
+                                Column(modifier = Modifier.fillMaxSize()) {
+                            if (activeQueueTab == 0) {
                                 Text(
                                     text = "Нажмите «+» или удерживайте трек, чтобы добавить его в Треклист и слушать только выбранные главы.",
                                     style = MaterialTheme.typography.bodySmall,
@@ -1554,7 +1598,7 @@ fun FullScreenPlayerModal(
                                         verticalArrangement = Arrangement.spacedBy(8.dp),
                                         modifier = Modifier.weight(1f)
                                     ) {
-                                        itemsIndexed(queue, key = { _, item -> item.trackId }) { _, item ->
+                                        itemsIndexed(queue, key = { idx, item -> "${item.trackId}_$idx" }) { _, item ->
                                             val isActiveItem = item.trackId == track.trackId
                                             val inTracklist = item.trackId in tracklistIds
 
@@ -1737,30 +1781,33 @@ fun FullScreenPlayerModal(
                                                 }
                                             }
 
-                                            Surface(
-                                                shape = RoundedCornerShape(18.dp),
-                                                shadowElevation = if (isDragged) 8.dp else 0.dp,
-                                                color = when {
-                                                    isActiveItem -> MaterialTheme.colorScheme.primaryContainer
-                                                    isDragged -> MaterialTheme.colorScheme.surfaceContainerHighest
-                                                    else -> MaterialTheme.colorScheme.surfaceContainer
-                                                },
-                                                contentColor = if (isActiveItem) {
-                                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                                val itemBaseModifier = if (isDragged) {
+                                                    Modifier.fillMaxWidth()
                                                 } else {
-                                                    MaterialTheme.colorScheme.onSurface
-                                                },
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .animateItem()
-                                                    .onSizeChanged { itemHeights[item.trackId] = it.height }
-                                                    .zIndex(if (isDragged) 2f else 0f)
-                                                    .graphicsLayer {
-                                                        translationY = if (isDragged) dragOffsetY else 0f
-                                                        scaleX = if (isDragged) 1.02f else 1f
-                                                        scaleY = if (isDragged) 1.02f else 1f
-                                                    }
-                                            ) {
+                                                    Modifier.fillMaxWidth().animateItem()
+                                                }
+                                                Surface(
+                                                    shape = RoundedCornerShape(18.dp),
+                                                    shadowElevation = if (isDragged) 8.dp else 0.dp,
+                                                    color = when {
+                                                        isActiveItem -> MaterialTheme.colorScheme.primaryContainer
+                                                        isDragged -> MaterialTheme.colorScheme.surfaceContainerHighest
+                                                        else -> MaterialTheme.colorScheme.surfaceContainer
+                                                    },
+                                                    contentColor = if (isActiveItem) {
+                                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurface
+                                                    },
+                                                    modifier = itemBaseModifier
+                                                        .onSizeChanged { itemHeights[item.trackId] = it.height }
+                                                        .zIndex(if (isDragged) 2f else 0f)
+                                                        .graphicsLayer {
+                                                            translationY = if (isDragged) dragOffsetY else 0f
+                                                            scaleX = if (isDragged) 1.02f else 1f
+                                                            scaleY = if (isDragged) 1.02f else 1f
+                                                        }
+                                                ) {
                                                 Row(
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     modifier = Modifier
@@ -1882,6 +1929,8 @@ fun FullScreenPlayerModal(
                                     }
                                 }
                             }
+                                }
+                            }
                         }
                     }
                 }
@@ -1894,44 +1943,125 @@ fun FullScreenPlayerModal(
             onDismissRequest = { showSpeedDialog = false },
             title = { Text("Скорость воспроизведения") },
             text = {
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f).forEach { speed ->
-                        TextButton(onClick = {
-                            onSelectSpeed(speed)
-                            showSpeedDialog = false
-                        }) { Text("${speed}x") }
+                        val selected = abs(playbackSpeed - speed) < 0.01f
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                            contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    onSelectSpeed(speed)
+                                    showSpeedDialog = false
+                                }
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                            ) {
+                                Text(
+                                    text = "${speed}x",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                                if (selected) {
+                                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
                     }
                 }
             },
-            confirmButton = {}
+            confirmButton = {
+                TextButton(onClick = { showSpeedDialog = false }) { Text("Закрыть") }
+            }
         )
     }
 
     if (showSleepDialog) {
+        val isEndOfTrack = sleepTimer is SleepTimerState.EndOfTrack
         AlertDialog(
             onDismissRequest = { showSleepDialog = false },
             title = { Text("Таймер сна") },
             text = {
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(15, 30, 45, 60).forEach { mins ->
-                        TextButton(onClick = {
-                            onSelectSleepTimer(mins)
-                            showSleepDialog = false
-                        }) { Text("$mins минут") }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    onSelectSleepTimer(mins)
+                                    showSleepDialog = false
+                                }
+                        ) {
+                            Text(
+                                text = "$mins минут",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                            )
+                        }
                     }
-                    TextButton(onClick = {
-                        onSelectSleepTimer(-1)
-                        showSleepDialog = false
-                    }) { Text("До конца главы") }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isEndOfTrack) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                        contentColor = if (isEndOfTrack) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                onSelectSleepTimer(-1)
+                                showSleepDialog = false
+                            }
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                        ) {
+                            Text(
+                                text = "До конца главы",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (isEndOfTrack) FontWeight.SemiBold else FontWeight.Medium
+                            )
+                            if (isEndOfTrack) {
+                                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
                     if (sleepTimer !is SleepTimerState.Off) {
-                        TextButton(onClick = {
-                            onSelectSleepTimer(null)
-                            showSleepDialog = false
-                        }) { Text("Отключить таймер") }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    onSelectSleepTimer(null)
+                                    showSleepDialog = false
+                                }
+                        ) {
+                            Text(
+                                text = "Отключить таймер",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                            )
+                        }
                     }
                 }
             },
-            confirmButton = {}
+            confirmButton = {
+                TextButton(onClick = { showSleepDialog = false }) { Text("Закрыть") }
+            }
         )
     }
 
@@ -1947,10 +2077,37 @@ fun FullScreenPlayerModal(
                         .verticalScroll(rememberScrollState())
                 ) {
                     playlists.forEach { pl ->
-                        TextButton(onClick = {
-                            onAddToPlaylist(pl.id, track)
-                            showPlaylistDialog = false
-                        }) { Text("${pl.name} (${pl.items.size})") }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    onAddToPlaylist(pl.id, track)
+                                    showPlaylistDialog = false
+                                }
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                            ) {
+                                Text(
+                                    text = pl.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                )
+                                Text(
+                                    text = "${pl.items.size}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                     }
                     OutlinedTextField(
                         value = newPlaylistName,
@@ -1959,13 +2116,14 @@ fun FullScreenPlayerModal(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    TextButton(
+                    FilledTonalButton(
                         enabled = newPlaylistName.isNotBlank(),
                         onClick = {
                             onCreatePlaylistAndAdd(newPlaylistName, track)
                             newPlaylistName = ""
                             showPlaylistDialog = false
-                        }
+                        },
+                        modifier = Modifier.fillMaxWidth()
                     ) { Text("Создать и добавить") }
                 }
             },

@@ -27,8 +27,8 @@ android {
         applicationId = "com.tgaudiobooks.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 214
-        versionName = "2.1.4"
+        versionCode = 220
+        versionName = "2.2.0"
 
         buildConfigField("int", "TG_API_ID", tgApiId.toString())
         buildConfigField("String", "TG_API_HASH", "\"$tgApiHash\"")

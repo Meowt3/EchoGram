@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -47,7 +48,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,6 +74,8 @@ import com.tgaudiobooks.app.ui.components.BubbleMotion
 import com.tgaudiobooks.app.ui.components.QrCodeGenerator
 import com.tgaudiobooks.app.ui.theme.AppIconPreset
 import com.tgaudiobooks.app.ui.theme.EchoGramBrandIcon
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -104,14 +109,14 @@ fun TelegramAuthScreen(
     var showProxySheet by remember { mutableStateOf(false) }
     var showCustomApiDialog by remember { mutableStateOf(false) }
 
-    var phone by remember { mutableStateOf("") }
+    var phone by rememberSaveable { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
-    var email by remember { mutableStateOf("") }
+    var email by rememberSaveable { mutableStateOf("") }
     var emailCode by remember { mutableStateOf("") }
-    var firstName by remember { mutableStateOf("") }
-    var lastName by remember { mutableStateOf("") }
+    var firstName by rememberSaveable { mutableStateOf("") }
+    var lastName by rememberSaveable { mutableStateOf("") }
     var customApiId by remember { mutableStateOf("") }
     var customApiHash by remember { mutableStateOf("") }
 
@@ -124,6 +129,7 @@ fun TelegramAuthScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
+                .navigationBarsPadding()
                 .imePadding()
                 .padding(horizontal = 24.dp, vertical = 12.dp)
         ) {
@@ -216,7 +222,7 @@ fun TelegramAuthScreen(
 
                 AnimatedContent(
                     targetState = authState,
-                    transitionSpec = { BubbleMotion.bubbleContentTransform() },
+                    transitionSpec = { BubbleMotion.fadeThrough() },
                     label = "tg_auth_step"
                 ) { state ->
                     Column(
@@ -303,7 +309,9 @@ fun TelegramAuthScreen(
                             }
 
                             is TelegramAuthState.WaitingQrConfirmation -> {
-                                val qrBitmap = remember(state.link) { QrCodeGenerator.generate(state.link, 560) }
+                                val qrBitmap by produceState<android.graphics.Bitmap?>(initialValue = null, state.link) {
+                                    value = withContext(Dispatchers.Default) { QrCodeGenerator.generate(state.link, 560) }
+                                }
                                 Text(
                                     text = "Откройте Telegram → Настройки → Устройства → Подключить устройство и отсканируйте QR-код",
                                     style = MaterialTheme.typography.bodySmall,
@@ -514,7 +522,9 @@ fun TelegramAuthScreen(
     if (showProxySheet) {
         var linkInput by remember { mutableStateOf("") }
         var server by remember { mutableStateOf("") }
-        var port by remember { mutableStateOf("1080") }
+        var port by remember { mutableStateOf("443") }
+        var username by remember { mutableStateOf("") }
+        var password by remember { mutableStateOf("") }
         var secret by remember { mutableStateOf("") }
         var pType by remember { mutableStateOf(TelegramProxyType.MTPROTO) }
 
@@ -529,12 +539,14 @@ fun TelegramAuthScreen(
                 Text("Прокси Telegram", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 OutlinedTextField(
                     value = linkInput,
-                    onValueChange = {
-                        linkInput = it
-                        onParseProxyLink(it)?.let { parsed ->
+                    onValueChange = { raw ->
+                        linkInput = raw
+                        onParseProxyLink(raw)?.let { parsed ->
                             pType = parsed.type
                             server = parsed.server
                             port = parsed.port.toString()
+                            username = parsed.username
+                            password = parsed.password
                             secret = parsed.secret
                         }
                     },
@@ -545,7 +557,16 @@ fun TelegramAuthScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TelegramProxyType.entries.forEach { t ->
                         FilledTonalButton(
-                            onClick = { pType = t },
+                            onClick = {
+                                pType = t
+                                if (port.isBlank() || port == "443" || port == "1080" || port == "8080") {
+                                    port = when (t) {
+                                        TelegramProxyType.MTPROTO -> "443"
+                                        TelegramProxyType.SOCKS5 -> "1080"
+                                        TelegramProxyType.HTTP -> "8080"
+                                    }
+                                }
+                            },
                             modifier = Modifier.weight(1f)
                         ) { Text(if (pType == t) "✓ ${t.label}" else t.label) }
                     }
@@ -575,12 +596,32 @@ fun TelegramAuthScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = username,
+                            onValueChange = { username = it },
+                            label = { Text("Логин (опц.)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = password,
+                            onValueChange = { password = it },
+                            label = { Text("Пароль (опц.)") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
                 Button(
                     enabled = server.isNotBlank() && (port.toIntOrNull() ?: 0) in 1..65535,
                     onClick = {
-                        onAddProxy(pType, server, port.toIntOrNull() ?: 443, "", "", secret)
+                        onAddProxy(pType, server.trim(), port.toIntOrNull() ?: 443, username.trim(), password, secret.trim())
                         server = ""
+                        username = ""
+                        password = ""
                         secret = ""
                         linkInput = ""
                     },

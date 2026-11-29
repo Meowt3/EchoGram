@@ -17,18 +17,15 @@ import com.tgaudiobooks.app.data.telegram.TelegramRepository
 import com.tgaudiobooks.app.ui.screens.TelegramAuthScreen
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.ui.graphics.graphicsLayer
-import com.tgaudiobooks.app.ui.components.BubbleMotion
-import com.tgaudiobooks.app.ui.components.CapsuleModalOverlay
-import com.tgaudiobooks.app.ui.components.BubbleNavItem
-import com.tgaudiobooks.app.ui.components.FloatingBubbleNavBar
-import kotlin.math.abs
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.shrinkVertically
+import com.tgaudiobooks.app.ui.components.BubbleMotion
+import com.tgaudiobooks.app.ui.components.BubbleNavItem
+import com.tgaudiobooks.app.ui.components.FloatingBubbleNavBar
+import com.tgaudiobooks.app.ui.components.PillContainerTransformOverlay
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -62,8 +59,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
@@ -77,6 +72,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -85,6 +81,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -259,6 +256,18 @@ fun EchoGramApp(
 
     var showSettings by remember { mutableStateOf(false) }
     var isFullPlayerOpen by remember { mutableStateOf(false) }
+    var miniPlayerBounds by remember { mutableStateOf<Rect?>(null) }
+    var continueCardBounds by remember { mutableStateOf<Rect?>(null) }
+    var playerSourceIsContinueCard by remember { mutableStateOf(false) }
+    var playerTransformProgress by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(currentTrack) {
+        if (currentTrack == null) {
+            isFullPlayerOpen = false
+            playerTransformProgress = 0f
+        }
+    }
+
     var openedMixId by rememberSaveable { mutableStateOf<String?>(null) }
     var openedCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
     var openedCategoryTitle by rememberSaveable { mutableStateOf<String?>(null) }
@@ -309,6 +318,12 @@ fun EchoGramApp(
         currentTab == AppTab.LIBRARY && openedPlaylist != null -> openedPlaylist.name
         currentTab == AppTab.LIBRARY && activeLibrarySection != null -> activeLibrarySection!!.title
         else -> "EchoGram"
+    }
+    var lastSubScreenTitle by remember { mutableStateOf("EchoGram") }
+    LaunchedEffect(subScreenBackAction, topBarTitle) {
+        if (subScreenBackAction != null) {
+            lastSubScreenTitle = topBarTitle
+        }
     }
 
     BackHandler(
@@ -369,10 +384,16 @@ fun EchoGramApp(
                     }
                 },
                 topBar = {
-                    if (subScreenBackAction != null) {
+                    AnimatedVisibility(
+                        visible = subScreenBackAction != null,
+                        enter = expandVertically(tween(220, easing = BubbleMotion.EmphasizedDecelerate)) +
+                            fadeIn(tween(180)),
+                        exit = shrinkVertically(tween(180, easing = BubbleMotion.EmphasizedAccelerate)) +
+                            fadeOut(tween(130))
+                    ) {
                         TopAppBar(
                             navigationIcon = {
-                                IconButton(onClick = subScreenBackAction) {
+                                IconButton(onClick = { subScreenBackAction?.invoke() }) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                                         contentDescription = "Назад"
@@ -381,7 +402,7 @@ fun EchoGramApp(
                             },
                             title = {
                                 Text(
-                                    text = topBarTitle,
+                                    text = if (subScreenBackAction != null) topBarTitle else lastSubScreenTitle,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -397,6 +418,11 @@ fun EchoGramApp(
                 bottomBar = {
                     Column {
                         val isPlayingMainUi = isPlaying && !isFullPlayerOpen && !showSettings
+                        val miniBarAlpha = if (currentTrack != null && !playerSourceIsContinueCard) {
+                            (1f - (playerTransformProgress / 0.25f)).coerceIn(0f, 1f)
+                        } else {
+                            1f
+                        }
                         AnimatedVisibility(
                             visible = currentTrack != null,
                             enter = BubbleMotion.miniBarEnter(),
@@ -410,7 +436,12 @@ fun EchoGramApp(
                                     positionMsFlow = viewModel.positionMs,
                                     durationMsFlow = viewModel.durationMs,
                                     progressBarStyle = progressBarStyle,
-                                    onExpand = { isFullPlayerOpen = true },
+                                    contentAlpha = miniBarAlpha,
+                                    onBoundsChanged = { miniPlayerBounds = it },
+                                    onExpand = {
+                                        playerSourceIsContinueCard = false
+                                        isFullPlayerOpen = true
+                                    },
                                     onTogglePlayPause = { viewModel.togglePlayPause() },
                                     onNext = { viewModel.playNext() },
                                     onPrevious = { viewModel.playPrevious() }
@@ -467,18 +498,6 @@ fun EchoGramApp(
                         .consumeWindowInsets(innerPadding)
                         .imePadding()
                 ) { page ->
-                    val pageOffset = abs((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).coerceIn(0f, 1f)
-                    val pageScale = 1f - (pageOffset * 0.055f)
-                    val pageAlpha = 1f - (pageOffset * 0.30f)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                scaleX = pageScale
-                                scaleY = pageScale
-                                alpha = pageAlpha
-                            }
-                    ) {
                     when (tabs[page]) {
                         AppTab.HOME -> HomeScreen(
                             isTelegramConnected = authState is TelegramAuthState.Connected,
@@ -518,7 +537,11 @@ fun EchoGramApp(
                                 scope.launch { pagerState.animateScrollToPage(tabs.indexOf(AppTab.LIBRARY)) }
                             },
                             onTogglePlayPause = { viewModel.togglePlayPause() },
-                            onOpenFullPlayer = { isFullPlayerOpen = true },
+                            onOpenFullPlayer = {
+                                playerSourceIsContinueCard = true
+                                isFullPlayerOpen = true
+                            },
+                            onContinueCardBoundsChanged = { continueCardBounds = it },
                             onRefreshTracks = { viewModel.refreshTracks() },
                             onOpenSettings = { showSettings = true },
                             tasteClusters = tasteClusters
@@ -610,14 +633,32 @@ fun EchoGramApp(
                             onOpenSettings = { showSettings = true }
                         )
                     }
-                    }
                 }
             }
 
-            CapsuleModalOverlay(
-                visible = isFullPlayerOpen && currentTrack != null
-            ) {
-                currentTrack?.let { activeTrack ->
+            var lastPlayerTrack by remember { mutableStateOf(currentTrack) }
+            LaunchedEffect(currentTrack) {
+                if (currentTrack != null) {
+                    lastPlayerTrack = currentTrack
+                }
+            }
+            val transformTrack = currentTrack ?: lastPlayerTrack
+            val playerAnchorBounds = if (playerSourceIsContinueCard) {
+                continueCardBounds ?: miniPlayerBounds
+            } else {
+                miniPlayerBounds ?: continueCardBounds
+            }
+
+            PillContainerTransformOverlay(
+                visible = isFullPlayerOpen && currentTrack != null,
+                sourceBoundsInRoot = playerAnchorBounds,
+                sourceCornerRadius = if (playerSourceIsContinueCard) 24.dp else 28.dp,
+                sourceColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                targetColor = MaterialTheme.colorScheme.surface,
+                onCollapse = { isFullPlayerOpen = false },
+                onProgressChanged = { playerTransformProgress = it }
+            ) { pillCtrl ->
+                transformTrack?.let { activeTrack ->
                     FullScreenPlayerModal(
                         track = activeTrack,
                         isPlaying = isPlaying && !showSettings,
@@ -672,6 +713,7 @@ fun EchoGramApp(
                         onMoveTracklist = { f, t -> viewModel.moveTracklistItem(f, t) },
                         onToggleTracklistMode = { viewModel.toggleTracklistMode(it) },
                         onOpenChannel = { chId ->
+                            isFullPlayerOpen = false
                             activeLibrarySection = LibrarySubTab.CHANNELS
                             openedLibraryChannelId = chId
                             openedPlaylistId = null
@@ -685,16 +727,26 @@ fun EchoGramApp(
                                 focusMessageId = focusMsgId
                             )
                         },
-                        onRequestCover = { viewModel.requestTrackCover(it) }
+                        onRequestCover = { viewModel.requestTrackCover(it) },
+                        pillController = pillCtrl
                     )
                 }
             }
 
-            CapsuleModalOverlay(
-                visible = chatUiState.target != null
+            var lastActiveChatState by remember { mutableStateOf(chatUiState) }
+            LaunchedEffect(chatUiState) {
+                if (chatUiState.target != null) {
+                    lastActiveChatState = chatUiState
+                }
+            }
+            AnimatedVisibility(
+                visible = chatUiState.target != null,
+                enter = BubbleMotion.chatModalEnter(),
+                exit = BubbleMotion.chatModalExit()
             ) {
+                val activeChatState = if (chatUiState.target != null) chatUiState else lastActiveChatState
                 TelegramChatScreen(
-                    state = chatUiState,
+                    state = activeChatState,
                     currentTrack = currentTrack,
                     isPlaying = isPlaying,
                     onClose = { viewModel.closeTelegramChat() },
@@ -736,6 +788,7 @@ fun EchoGramApp(
                         onSubmitCode = { viewModel.telegramRepo.submitAuthCode(it) },
                         onResendCode = { viewModel.telegramRepo.resendAuthCode() },
                         onResetToPhone = { viewModel.telegramRepo.resetToPhoneInput() },
+                        onClearAuthError = { viewModel.telegramRepo.clearAuthError() },
                         onSubmitPassword = { viewModel.telegramRepo.submitTwoFactorPassword(it) },
                         onLogout = { viewModel.logoutTelegram() },
                         onToggleChannel = { viewModel.toggleChannelSource(it) },

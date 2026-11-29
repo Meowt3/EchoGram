@@ -6,8 +6,10 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -31,6 +33,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -57,6 +60,8 @@ import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Usb
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
@@ -76,6 +81,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,8 +90,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tgaudiobooks.app.data.model.AudioStreamFormatInfo
@@ -165,6 +173,7 @@ fun SettingsScreen(
     onSubmitCode: (String) -> Unit,
     onResendCode: () -> Unit,
     onResetToPhone: () -> Unit,
+    onClearAuthError: () -> Unit = {},
     onSubmitPassword: (String) -> Unit,
     onLogout: () -> Unit,
     onToggleChannel: (TelegramChannel) -> Unit,
@@ -209,7 +218,7 @@ fun SettingsScreen(
     onToggleSmartRewind: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
-    var activeTab by remember { mutableStateOf(SettingsTab.APPEARANCE) }
+    var activeTab by rememberSaveable { mutableStateOf(SettingsTab.APPEARANCE) }
 
     var apiId by remember {
         val defId = TelegramDefaults.getApiId(context)
@@ -221,6 +230,7 @@ fun SettingsScreen(
     var phone by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
     var localValidationError by remember { mutableStateOf<String?>(null) }
     var sourceFilter by remember { mutableStateOf("all") }
     var sourceSearchQuery by remember { mutableStateOf("") }
@@ -262,7 +272,7 @@ fun SettingsScreen(
             if (!kindOk) return@filter false
             if (q.isEmpty()) return@filter true
             ch.title.lowercase().contains(q) || ch.username.lowercase().contains(q)
-        }
+        }.distinctBy { it.channelId }
     }
 
     val selectedCount = remember(channels) { channels.count { it.isSelected } }
@@ -274,7 +284,7 @@ fun SettingsScreen(
             .imePadding()
             .navigationBarsPadding()
     ) {
-        // Header & 4-Tab Bar (pinned top)
+        // Header & 5-Tab Bar (pinned top)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -296,13 +306,14 @@ fun SettingsScreen(
             SlidingBubbleTabBar(
                 items = settingsNavItems,
                 selectedIndex = SettingsTab.entries.indexOf(activeTab),
-                onSelect = { idx -> activeTab = SettingsTab.entries[idx] }
+                onSelect = { idx -> activeTab = SettingsTab.entries[idx] },
+                compactLabels = true
             )
         }
 
         AnimatedContent(
             targetState = activeTab,
-            transitionSpec = { BubbleMotion.bubbleContentTransform() },
+            transitionSpec = { BubbleMotion.sharedAxisX(forward = targetState.ordinal >= initialState.ordinal) },
             modifier = Modifier.weight(1f),
             label = "settings_tab_content"
         ) { tab ->
@@ -332,6 +343,16 @@ fun SettingsScreen(
                                     ) {
                                         ThemeMode.entries.forEach { mode ->
                                             val selected = themeMode == mode
+                                            val pillBg by animateColorAsState(
+                                                targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                                                animationSpec = tween(200, easing = BubbleMotion.SmoothStandard),
+                                                label = "settings_theme_bg"
+                                            )
+                                            val pillFg by animateColorAsState(
+                                                targetValue = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                animationSpec = tween(200, easing = BubbleMotion.SmoothStandard),
+                                                label = "settings_theme_fg"
+                                            )
                                             val (label, icon) = when (mode) {
                                                 ThemeMode.LIGHT -> "Светлая" to Icons.Default.LightMode
                                                 ThemeMode.DARK -> "Тёмная" to Icons.Default.DarkMode
@@ -339,8 +360,8 @@ fun SettingsScreen(
                                             }
                                             Surface(
                                                 shape = RoundedCornerShape(12.dp),
-                                                color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                                                contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                color = pillBg,
+                                                contentColor = pillFg,
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .clip(RoundedCornerShape(12.dp))
@@ -1537,11 +1558,21 @@ fun SettingsScreen(
                                                 onValueChange = {
                                                     phone = it
                                                     localValidationError = null
+                                                    onClearAuthError()
                                                 },
                                                 label = { Text("Номер телефона (+7... или 89...)") },
                                                 placeholder = { Text("+7 999 123-45-67") },
                                                 singleLine = true,
-                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                                keyboardOptions = KeyboardOptions(
+                                                    keyboardType = KeyboardType.Phone,
+                                                    imeAction = ImeAction.Done
+                                                ),
+                                                keyboardActions = KeyboardActions(onDone = {
+                                                    if (!isAuthBusy) {
+                                                        localValidationError = null
+                                                        onSubmitPhone(phone)
+                                                    }
+                                                }),
                                                 modifier = Modifier.fillMaxWidth()
                                             )
                                             Row(
@@ -1581,10 +1612,20 @@ fun SettingsScreen(
                                                 onValueChange = {
                                                     code = it
                                                     localValidationError = null
+                                                    onClearAuthError()
                                                 },
                                                 label = { Text("Код подтверждения") },
                                                 singleLine = true,
-                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                keyboardOptions = KeyboardOptions(
+                                                    keyboardType = KeyboardType.Number,
+                                                    imeAction = ImeAction.Done
+                                                ),
+                                                keyboardActions = KeyboardActions(onDone = {
+                                                    if (!isAuthBusy) {
+                                                        localValidationError = null
+                                                        onSubmitCode(code)
+                                                    }
+                                                }),
                                                 modifier = Modifier.fillMaxWidth()
                                             )
                                             Button(
@@ -1640,11 +1681,29 @@ fun SettingsScreen(
                                                 onValueChange = {
                                                     password = it
                                                     localValidationError = null
+                                                    onClearAuthError()
                                                 },
                                                 label = { Text("Пароль 2FA") },
                                                 singleLine = true,
-                                                visualTransformation = PasswordVisualTransformation(),
-                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                                visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                                                trailingIcon = {
+                                                    IconButton(onClick = { showPassword = !showPassword }) {
+                                                        Icon(
+                                                            imageVector = if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                                            contentDescription = if (showPassword) "Скрыть" else "Показать"
+                                                        )
+                                                    }
+                                                },
+                                                keyboardOptions = KeyboardOptions(
+                                                    keyboardType = KeyboardType.Password,
+                                                    imeAction = ImeAction.Done
+                                                ),
+                                                keyboardActions = KeyboardActions(onDone = {
+                                                    if (!isAuthBusy) {
+                                                        localValidationError = null
+                                                        onSubmitPassword(password)
+                                                    }
+                                                }),
                                                 modifier = Modifier.fillMaxWidth()
                                             )
                                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1814,10 +1873,20 @@ fun SettingsScreen(
                                                 "chat" to "Чаты"
                                             ).forEach { (id, label) ->
                                                 val active = sourceFilter == id
+                                                val pillBg by animateColorAsState(
+                                                    targetValue = if (active) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                                    animationSpec = tween(190, easing = BubbleMotion.SmoothStandard),
+                                                    label = "src_filter_bg"
+                                                )
+                                                val pillFg by animateColorAsState(
+                                                    targetValue = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    animationSpec = tween(190, easing = BubbleMotion.SmoothStandard),
+                                                    label = "src_filter_fg"
+                                                )
                                                 Surface(
                                                     shape = RoundedCornerShape(12.dp),
-                                                    color = if (active) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                                    contentColor = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    color = pillBg,
+                                                    contentColor = pillFg,
                                                     modifier = Modifier
                                                         .weight(1f)
                                                         .clip(RoundedCornerShape(12.dp))
@@ -2150,7 +2219,13 @@ fun SettingsScreen(
                                         }
                                     }
 
-                                    AnimatedVisibility(visible = showAddProxy) {
+                                    AnimatedVisibility(
+                                        visible = showAddProxy,
+                                        enter = expandVertically(tween(240, easing = BubbleMotion.EmphasizedDecelerate)) +
+                                            fadeIn(tween(180)),
+                                        exit = shrinkVertically(tween(180, easing = BubbleMotion.EmphasizedAccelerate)) +
+                                            fadeOut(tween(130))
+                                    ) {
                                         Surface(
                                             shape = RoundedCornerShape(18.dp),
                                             color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -2193,10 +2268,20 @@ fun SettingsScreen(
                                                     ) {
                                                         TelegramProxyType.entries.forEach { pt ->
                                                             val active = proxyFormType == pt
+                                                            val ptBg by animateColorAsState(
+                                                                targetValue = if (active) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                                                animationSpec = tween(190, easing = BubbleMotion.SmoothStandard),
+                                                                label = "proxy_pt_bg"
+                                                            )
+                                                            val ptFg by animateColorAsState(
+                                                                targetValue = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                animationSpec = tween(190, easing = BubbleMotion.SmoothStandard),
+                                                                label = "proxy_pt_fg"
+                                                            )
                                                             Surface(
                                                                 shape = RoundedCornerShape(10.dp),
-                                                                color = if (active) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                                                contentColor = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                color = ptBg,
+                                                                contentColor = ptFg,
                                                                 modifier = Modifier
                                                                     .weight(1f)
                                                                     .clip(RoundedCornerShape(10.dp))
@@ -2497,10 +2582,20 @@ fun SettingsScreen(
                                                     0 to "Всегда"
                                                 ).forEach { (days, label) ->
                                                     val active = cacheTtlDays == days
+                                                    val ttlBg by animateColorAsState(
+                                                        targetValue = if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                                                        animationSpec = tween(190, easing = BubbleMotion.SmoothStandard),
+                                                        label = "ttl_pill_bg"
+                                                    )
+                                                    val ttlFg by animateColorAsState(
+                                                        targetValue = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        animationSpec = tween(190, easing = BubbleMotion.SmoothStandard),
+                                                        label = "ttl_pill_fg"
+                                                    )
                                                     Surface(
                                                         shape = RoundedCornerShape(10.dp),
-                                                        color = if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                                                        contentColor = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        color = ttlBg,
+                                                        contentColor = ttlFg,
                                                         modifier = Modifier
                                                             .weight(1f)
                                                             .clip(RoundedCornerShape(10.dp))

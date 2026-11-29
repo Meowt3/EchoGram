@@ -34,10 +34,10 @@
 
 | Архитектура | Файл | Для каких устройств |
 | --- | --- | --- |
-| **`arm64-v8a`** *(Рекомендуется)* | [`EchoGram-v2.1.4-arm64-v8a-release.apk`](https://github.com/Meowt3/EchoGram/releases/latest/download/EchoGram-v2.1.4-arm64-v8a-release.apk) | Современные 64-битные смартфоны (минимальный размер) |
-| **`armeabi-v7a`** | [`EchoGram-v2.1.4-armeabi-v7a-release.apk`](https://github.com/Meowt3/EchoGram/releases/latest/download/EchoGram-v2.1.4-armeabi-v7a-release.apk) | Старые 32-битные смартфоны и Android TV приставки |
-| **`x86_64`** | [`EchoGram-v2.1.4-x86_64-release.apk`](https://github.com/Meowt3/EchoGram/releases/latest/download/EchoGram-v2.1.4-x86_64-release.apk) | Эмуляторы, Chromebook, WSA и планшеты на x86_64 |
-| **Universal** | [`EchoGram-v2.1.4-universal-release.apk`](https://github.com/Meowt3/EchoGram/releases/latest/download/EchoGram-v2.1.4-universal-release.apk) | Любой Android 8.0+ (если не уверены в архитектуре) |
+| **`arm64-v8a`** *(Рекомендуется)* | [`EchoGram-v2.2.0-arm64-v8a-release.apk`](https://github.com/Meowt3/EchoGram/releases/latest/download/EchoGram-v2.2.0-arm64-v8a-release.apk) | Современные 64-битные смартфоны (минимальный размер) |
+| **`armeabi-v7a`** | [`EchoGram-v2.2.0-armeabi-v7a-release.apk`](https://github.com/Meowt3/EchoGram/releases/latest/download/EchoGram-v2.2.0-armeabi-v7a-release.apk) | Старые 32-битные смартфоны и Android TV приставки |
+| **`x86_64`** | [`EchoGram-v2.2.0-x86_64-release.apk`](https://github.com/Meowt3/EchoGram/releases/latest/download/EchoGram-v2.2.0-x86_64-release.apk) | Эмуляторы, Chromebook, WSA и планшеты на x86_64 |
+| **Universal** | [`EchoGram-v2.2.0-universal-release.apk`](https://github.com/Meowt3/EchoGram/releases/latest/download/EchoGram-v2.2.0-universal-release.apk) | Любой Android 8.0+ (если не уверены в архитектуре) |
 
 ### Быстрый старт
 
@@ -47,7 +47,7 @@
 
 ## Возможности
 
-- **Стриминговый дизайн Material 3**: динамическая цветовая палитра под обложку текущей книги (`Palette`), Светлая / Тёмная / Системная темы, 7 живых стилей полоски прогресса (*Волна, Свечение, Импульсы, Эквалайзер, Комета, Пунктир, Классика*), 5 сменных иконок приложения и виджет рабочего стола.
+- **Стриминговый дизайн Material 3**: плавно анимированная динамическая цветовая палитра под обложку текущей книги (`Palette`), раскрытие плеера из пилюли на весь экран (Container Transform), Shared-Axis X переходы и скользящие пилюли навигации на GPU, Светлая / Тёмная / Системная темы, 7 живых стилей полоски прогресса (*Волна, Свечение, Импульсы, Эквалайзер, Комета, Пунктир, Классика*), 5 сменных иконок приложения и виджет рабочего стола с прямым фоновым запуском.
 - **Умная аудиотека и рекомендации**: персональные миксы и автоплейлисты на Главной, автогруппировка категорий (по хештегам, темам, описанию и длительности), объединение многосерийных книг в серии, избранное, пользовательские плейлисты, статистика прослушивания и быстрый поиск.
 - **Нативный клиент Telegram (TDLib)**: поддержка основных и архивных чатов, встроенный просмотр чатов Telegram с отправкой сообщений и команд ботам, настройка прокси по ссылкам (`tg://proxy`, `t.me/proxy`, `tg://socks`), а также облачная синхронизация прогресса, закладок и плейлистов через чат **«Избранное»** (плюс локальный экспорт/импорт JSON).
 - **Прогрессивный стриминг и офлайн**: собственный `TdlibAudioDataSource` начинает воспроизведение мгновенно без ожидания полной загрузки файла, поддерживает быструю перемотку и сохранение любых аудиокниг в офлайн.

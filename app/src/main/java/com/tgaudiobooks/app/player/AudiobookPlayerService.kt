@@ -3,6 +3,7 @@ package com.tgaudiobooks.app.player
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.audiofx.Equalizer
@@ -20,6 +21,7 @@ import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Metadata
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
@@ -44,13 +46,23 @@ import com.tgaudiobooks.app.data.model.AudioStreamFormatInfo
 import com.tgaudiobooks.app.data.model.AudioTrack
 import com.tgaudiobooks.app.data.model.DacOutputMode
 import com.tgaudiobooks.app.data.model.DspPreset
+import com.tgaudiobooks.app.data.model.TelegramAuthState
 import com.tgaudiobooks.app.data.telegram.TelegramRepository
 import com.tgaudiobooks.app.widget.EchoGramWidgetProvider
 import java.io.File
 import java.util.concurrent.Executors
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
 
 /**
  * Foreground Media3 MediaSessionService for background audiobook playback,
@@ -65,6 +77,9 @@ class AudiobookPlayerService : MediaSessionService() {
     private lateinit var player: ExoPlayer
     private lateinit var forwardingPlayer: ForwardingPlayer
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var widgetResumeJob: Job? = null
+    private var appliedAudioAttributesMode: DacOutputMode? = null
     private val widgetExecutor = Executors.newSingleThreadExecutor()
 
     private var equalizer: Equalizer? = null
@@ -380,7 +395,7 @@ class AudiobookPlayerService : MediaSessionService() {
                     } else if (::player.isInitialized && player.mediaItemCount > 0) {
                         if (player.isPlaying) player.pause() else player.play()
                     } else {
-                        launchMainActivityForWidgetResume()
+                        resumeSavedTrackInService()
                     }
                 }
             }
@@ -388,18 +403,120 @@ class AudiobookPlayerService : MediaSessionService() {
                 ensureWidgetForegroundFallbackIfCold()
                 mainHandler.post {
                     val cb = onSkipNextRequested
-                    if (cb != null) cb.invoke() else launchMainActivityForWidgetResume()
+                    if (cb != null) cb.invoke() else resumeSavedTrackInService()
                 }
             }
             ACTION_WIDGET_PREV -> {
                 ensureWidgetForegroundFallbackIfCold()
                 mainHandler.post {
                     val cb = onSkipPreviousRequested
-                    if (cb != null) cb.invoke() else launchMainActivityForWidgetResume()
+                    if (cb != null) cb.invoke() else resumeSavedTrackInService()
                 }
             }
         }
         return super.onStartCommand(intent, flags, startId)
+    }
+
+    private fun resumeSavedTrackInService() {
+        widgetResumeJob?.cancel()
+        widgetResumeJob = serviceScope.launch {
+            val prefs = getSharedPreferences("echogram_prefs", Context.MODE_PRIVATE)
+            val rawJson = prefs.getString("last_track_json", null)
+            val savedTrack = rawJson?.let { raw ->
+                runCatching {
+                    val o = JSONObject(raw)
+                    AudioTrack(
+                        trackId = o.optString("trackId"),
+                        channelId = o.optString("channelId"),
+                        channelTitle = o.optString("channelTitle"),
+                        channelUsername = o.optString("channelUsername"),
+                        messageId = o.optLong("messageId"),
+                        fileId = o.optInt("fileId"),
+                        title = o.optString("title"),
+                        author = o.optString("author"),
+                        description = o.optString("description"),
+                        durationSec = o.optLong("durationSec"),
+                        fileSizeBytes = o.optLong("fileSizeBytes"),
+                        mimeType = o.optString("mimeType", "audio/mpeg"),
+                        coverPath = o.optString("coverPath").takeIf { it.isNotBlank() },
+                        coverFileId = o.optInt("coverFileId"),
+                        coverMaxDim = o.optInt("coverMaxDim")
+                    )
+                }.getOrNull()
+            }?.takeIf { it.trackId.isNotBlank() }
+
+            if (savedTrack == null || !::player.isInitialized) {
+                runCatching { ServiceCompat.stopForeground(this@AudiobookPlayerService, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+                dismissWidgetFallbackNotification()
+                launchMainActivityForWidgetResume()
+                return@launch
+            }
+
+            val savedSpeed = prefs.getFloat("playback_speed", 1.0f).coerceIn(0.5f, 3.0f)
+            val savedPosMs = prefs.getLong("last_position_ms", 0L).coerceAtLeast(0L)
+            applyDspPreset(DspPreset.fromWire(prefs.getString("dsp_preset", DspPreset.STANDARD.wireValue)))
+            applySkipSilence(prefs.getBoolean("skip_silence", false))
+            applyDacConfig(
+                DacOutputMode.fromWire(prefs.getString("dac_output_mode", DacOutputMode.AUTO.wireValue)),
+                prefs.getInt("dac_preferred_device_id", -1).takeIf { it > 0 }
+            )
+            applyLoudnessBoostDb(prefs.getInt("loudness_boost_db", 0).coerceIn(0, 12))
+            applySeekStepSec(prefs.getInt("seek_step_sec", 15))
+
+            val telegramRepo = TelegramRepository.getInstance(applicationContext)
+            val hydratedCover = savedTrack.coverPath?.takeIf { File(it).exists() }
+                ?: telegramRepo.getCachedCoverPathIfAny(savedTrack.trackId)
+            var activeTrack = if (hydratedCover != null) savedTrack.copy(coverPath = hydratedCover) else savedTrack
+
+            val offlineFile = telegramRepo.getOfflineAudioFile(activeTrack.trackId)
+            val streamUri = if (offlineFile != null) {
+                Uri.fromFile(offlineFile).toString()
+            } else {
+                telegramRepo.initializeFromStoredOrDefaults()
+                val auth = withTimeoutOrNull(7_000L) {
+                    telegramRepo.authState.first {
+                        it is TelegramAuthState.Connected ||
+                            it is TelegramAuthState.WaitingPhoneNumber ||
+                            it is TelegramAuthState.WaitingApiCredentials
+                    }
+                }
+                if (auth !is TelegramAuthState.Connected) {
+                    runCatching { ServiceCompat.stopForeground(this@AudiobookPlayerService, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+                    dismissWidgetFallbackNotification()
+                    launchMainActivityForWidgetResume()
+                    return@launch
+                }
+                if (activeTrack.fileId <= 0) {
+                    val chatIdLong = activeTrack.channelId.toLongOrNull() ?: 0L
+                    if (chatIdLong != 0L && activeTrack.messageId > 0L) {
+                        val fresh = telegramRepo.refreshTrackFileFromMessage(chatIdLong, activeTrack.messageId)
+                        if (fresh != null && fresh.id > 0) {
+                            activeTrack = activeTrack.copy(
+                                fileId = fresh.id,
+                                fileSizeBytes = maxOf(activeTrack.fileSizeBytes, fresh.size, fresh.expectedSize)
+                            )
+                        }
+                    }
+                }
+                if (activeTrack.fileId <= 0) {
+                    runCatching { ServiceCompat.stopForeground(this@AudiobookPlayerService, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+                    dismissWidgetFallbackNotification()
+                    launchMainActivityForWidgetResume()
+                    return@launch
+                }
+                "tdlib://${activeTrack.fileId}?size=${activeTrack.fileSizeBytes}&trackId=${Uri.encode(activeTrack.trackId)}&chatId=${Uri.encode(activeTrack.channelId)}&msgId=${activeTrack.messageId}&mime=${Uri.encode(activeTrack.mimeType)}"
+            }
+
+            player.setMediaItem(buildMediaItem(activeTrack, streamUri))
+            player.playbackParameters = PlaybackParameters(savedSpeed)
+            player.prepare()
+            if (savedPosMs > 0L) {
+                player.seekTo(savedPosMs)
+            }
+            player.play()
+            syncWidgetFromPlayer(true)
+            dismissWidgetFallbackNotification()
+        }
     }
 
     private fun ensureWidgetForegroundFallbackIfCold() {
@@ -543,11 +660,14 @@ class AudiobookPlayerService : MediaSessionService() {
             )
             if (::player.isInitialized) {
                 runCatching { player.setPreferredAudioDevice(targetDevice) }
-                runCatching {
-                    player.setAudioAttributes(
-                        dacManager.buildMedia3AudioAttributes(activeDacOutputMode),
-                        true
-                    )
+                if (appliedAudioAttributesMode != activeDacOutputMode) {
+                    appliedAudioAttributesMode = activeDacOutputMode
+                    runCatching {
+                        player.setAudioAttributes(
+                            dacManager.buildMedia3AudioAttributes(activeDacOutputMode),
+                            true
+                        )
+                    }
                 }
             }
             dacManager.applyMixerRouting(targetDevice, activeDacOutputMode)
@@ -620,6 +740,8 @@ class AudiobookPlayerService : MediaSessionService() {
         if (activeService === this) {
             activeService = null
         }
+        widgetResumeJob?.cancel()
+        serviceScope.cancel()
         if (::dacManager.isInitialized) {
             dacManager.onDevicesChangedListener = null
             dacManager.clearMixerOverride()
